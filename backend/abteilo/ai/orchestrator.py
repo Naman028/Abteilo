@@ -28,17 +28,19 @@ from abteilo.ai.evidence import (_CODE, VERIFIER_VERSION, ClaimStatus, EvidenceI
                                 VerifiedClaim, _canonical_statuses, detect_status_conflicts, reply_status,
                                 verify_claims)
 from abteilo.ai.providers import ChatMessage
-from abteilo.ai.tools import TOOLS, Evidence, ToolContext, ToolDegraded
+from abteilo.ai.tools import TOOLS, Evidence, ToolContext, ToolDegraded, relationship_evidence
 from abteilo.authz import Principal
 from sqlalchemy import text
 
+from abteilo import graph
 from abteilo.db import transaction
 from abteilo.deps import Department
-from abteilo.intelligence import sufficiency
+from abteilo.intelligence import graph_source, sufficiency
 from abteilo.intelligence.sufficiency import InformationNeed, Outcome
 from abteilo.templates import DEPARTMENT_TEMPLATES, OWNER_TOOLS
 
 MAX_TOOL_CALLS = 4
+MAX_ANCHORED_LOOKUPS = 1
 MAX_EVIDENCE_ITEMS = 12
 MAX_EVIDENCE_CHARS_TOTAL = 12_000
 PLAN_MAX_TOKENS = 500
@@ -158,6 +160,7 @@ class Workspace:
 
 
 def available_tools(p: Principal, ws: Workspace) -> list[str]:
+    """Tools of the workspace that are switched on and that this person may use."""
     def module_on(name: str) -> bool:
         module = TOOLS[name].module
         return ws.department is None or module is None or module in ws.department.modules
@@ -244,6 +247,7 @@ class Prepared:
     tools_used: list[str]
     degradations: list[Degradation] = field(default_factory=list)
     question: str = ""
+    anchors: tuple[str, ...] = ()     # visible records the question itself names (graph_source.anchor_entities)
 
     @property
     def answerable(self) -> bool:
@@ -271,7 +275,15 @@ def _plan(p, ws, question, history, task_class, conversation_id, profile, tool_n
     return planned, needs or sufficiency.default_needs(question)
 
 
-def _retrieve(p, ws, question, planned, tool_names) -> tuple[list[Evidence], list[str], list[Degradation]]:
+def _anchored_lookup(ctx: ToolContext, anchor: graph_source.Anchor) -> list[Evidence]:
+    try:
+        return relationship_evidence(graph_source.related_by_ref(ctx.conn, ctx.principal, anchor.kind, anchor.ref_id,
+                                                                 anchor.label))
+    except graph_source.GraphDegraded as exc:
+        raise ToolDegraded(exc.code) from exc
+
+
+def _retrieve(p, ws, question, planned, tool_names) -> tuple[list[Evidence], list[str], list[Degradation], tuple[str, ...]]:
     evidence: list[Evidence] = []
     tools_used: list[str] = []
     degradations: list[Degradation] = []
@@ -287,6 +299,22 @@ def _retrieve(p, ws, question, planned, tool_names) -> tuple[list[Evidence], lis
                 degradations.append(Degradation(source=name, code=exc.code))
                 continue
             tools_used.append(name)
+        # F3 (2026-11-04): a record the question names, that the principal may see and that no planned call looked
+        # up, gets its relationships read too. Within the tool-call bound, only where graph.related is offered and
+        # permitted, and through the same visibility rules and graph-read log as a planned call.
+        anchors = graph_source.anchor_entities(conn, graph.graph_access(conn, p), question)
+        graph_allowed = "graph.related" in tool_names and TOOLS["graph.related"].allowed(p, ws.department_id)
+        if graph_allowed and len(planned) < MAX_TOOL_CALLS:
+            looked_up = {e.root_ref or e.source_id for e in evidence}
+            for anchor in [a for a in anchors if str(a.ref_id) not in looked_up][:MAX_ANCHORED_LOOKUPS]:
+                try:
+                    found = _anchored_lookup(ctx, anchor)
+                except ToolDegraded as exc:
+                    degradations.append(Degradation(source="graph.related", code=exc.code))
+                    continue
+                evidence.extend(found)
+                if found and "graph.related" not in tools_used:
+                    tools_used.append("graph.related")
         inactive = inactive_names(conn)
     evidence = [_mask_inactive(e, inactive) for e in evidence]
     # Live records and aggregates are as current as the query that produced them.
@@ -297,7 +325,7 @@ def _retrieve(p, ws, question, planned, tool_names) -> tuple[list[Evidence], lis
             break
         total += len(e.content)
         bounded.append(e if e.as_of else replace(e, as_of=queried_at))
-    return bounded, tools_used, degradations
+    return bounded, tools_used, degradations, tuple(a.name for a in anchors)
 
 
 def inactive_names(conn) -> list[str]:
@@ -324,19 +352,21 @@ def _mask_inactive(e: Evidence, names: list[str]) -> Evidence:
 
 
 def _views(by_id: dict[str, Evidence]) -> dict[str, sufficiency.EvidenceView]:
-    return {eid: sufficiency.view(e.kind, e.title, e.content, {x.kind for x in e.edges}) for eid, e in by_id.items()}
+    return {eid: sufficiency.view(e.kind, e.title, e.content, {x.kind for x in e.edges}, e.source_type, e.complete,
+                                  e.edges) for eid, e in by_id.items()}
 
 
 def prepare(p: Principal, ws: Workspace, question: str, history: list[ChatMessage], task_class: str,
             conversation_id: UUID | None) -> Prepared:
+    """Plan the question, retrieve evidence with the allowed tools and decide whether it can be answered."""
     tool_names = available_tools(p, ws)
     with transaction(p.company_id, p.user_id) as conn:
         profile = gateway.resolve_profile(conn, ws.department_id, task_class)
     planned, needs = _plan(p, ws, question, history, task_class, conversation_id, profile, tool_names)
-    evidence, tools_used, degradations = _retrieve(p, ws, question, planned, tool_names)
+    evidence, tools_used, degradations, anchors = _retrieve(p, ws, question, planned, tool_names)
     by_id = {f"E{i + 1}": e for i, e in enumerate(evidence)}
     return Prepared(profile, by_id, needs, sufficiency.precheck(needs, _views(by_id)), tools_used, degradations,
-                    question)
+                    question, anchors)
 
 
 def _answer_messages(question: str, history: list[ChatMessage], prepared: Prepared) -> list[ChatMessage]:
@@ -355,11 +385,13 @@ def _clean(ids: list[str]) -> list[str]:
 
 
 def verify_claim(claim: DraftClaim, items: dict[str, EvidenceItem]) -> AnswerClaim:
+    """Verify one drafted claim against the evidence it cites."""
     verified = verify_claims([(claim.text.strip()[:600], _clean(claim.evidence_ids))], items)[0]
     return AnswerClaim(**verified.model_dump(), type=claim.type)
 
 
 def verify_summary(text: str, ids: list[str], items: dict[str, EvidenceItem]) -> tuple[ClaimStatus, str | None]:
+    """Verify the answer's summary; a summary without cited evidence is unsupported."""
     if not ids:
         # A summary without sources may only say that nothing was found; it is never shown as a fact.
         return "unsupported", "no_evidence_cited"
@@ -415,6 +447,8 @@ def _superseded(claim: AnswerClaim, conflicts: list[StatusConflict]) -> AnswerCl
 
 def finalize(prepared: Prepared, draft: Draft | None, claims: list[AnswerClaim] | None = None,
              summary: tuple[str, ClaimStatus, str | None] | None = None) -> AssistantResult:
+    """Assemble the final answer: verified claims, summary status and sources. Without a draft, the answer says the
+    data available to the person cannot answer the question."""
     items = _items(prepared)
     if draft is None:      # sufficiency gate: no need could be covered, the model was not asked
         claims, summary = [], ("Cannot determine this from the company data available to you.", "unsupported",
@@ -432,8 +466,16 @@ def finalize(prepared: Prepared, draft: Draft | None, claims: list[AnswerClaim] 
     if draft is not None and draft.summary_evidence_ids and summary[1] in ("verified", "cited"):
         statements.append(VerifiedClaim(text=summary[0], evidence_ids=_clean(draft.summary_evidence_ids),
                                         status=summary[1], reason=summary[2]))
-    coverage = sufficiency.postcheck(prepared.needs, _views(prepared.evidence), statements, prepared.question)
-    result_outcome = sufficiency.outcome(coverage, claims)
+    views = _views(prepared.evidence)
+    coverage = sufficiency.postcheck(prepared.needs, views, statements, prepared.question)
+    # The question's own requirement (record type, attribute, named records, period, completeness) can only make
+    # the outcome stricter than the planner's needs (F5, 2026-11-04).
+    asked = sufficiency.requirement(prepared.question, prepared.anchors)
+    result_outcome = sufficiency.stricter(sufficiency.outcome(coverage, claims),
+                                          sufficiency.question_outcome(asked, views, statements))
+    missing = [sufficiency.describe(c.need) for c in coverage if not c.covered]
+    if result_outcome != "answered" and asked is not None and not missing:
+        missing = [sufficiency.describe_requirement(asked)]
     return AssistantResult(
         summary=summary[0], summary_status=summary[1], summary_reason=summary[2],
         claims=claims,
@@ -442,7 +484,7 @@ def finalize(prepared: Prepared, draft: Draft | None, claims: list[AnswerClaim] 
                   for eid, e in prepared.evidence.items()],
         status=reply_status(claims, len(prepared.evidence)),
         outcome=result_outcome,
-        missing=[sufficiency.describe(c.need) for c in coverage if not c.covered] if result_outcome != "answered" else [],
+        missing=missing if result_outcome != "answered" else [],
         degradations=prepared.degradations,
         follow_up=((draft.follow_up or "").strip()[:300] or None) if draft else None,
         model_profile=prepared.profile.display_name,
@@ -453,6 +495,7 @@ def finalize(prepared: Prepared, draft: Draft | None, claims: list[AnswerClaim] 
 
 def run(p: Principal, ws: Workspace, question: str, history: list[ChatMessage], task_class: str,
         conversation_id: UUID | None) -> AssistantResult:
+    """Answer a question end to end: prepare, ask the model for a draft, verify and finalize."""
     prepared = prepare(p, ws, question, history, task_class, conversation_id)
     if not prepared.answerable:
         return finalize(prepared, None)

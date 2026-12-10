@@ -74,6 +74,8 @@ def test_reports_are_private_follow_revocation_and_expire(login, demo):
     url = f"/api/reports/{report_id}"
     assert lena.get(url).status_code == 200
     assert jonas.get(url).status_code == 404 and owner.get(url).status_code == 404   # owner-private, even to the owner
+    assert [r["id"] for r in lena.get("/api/reports").json()] == [report_id]           # the list is owner-private too
+    assert jonas.get("/api/reports").json() == [] and owner.get("/api/reports").json() == []
     with owner_conn() as conn:
         details = conn.execute(text("SELECT action, details FROM core.audit_events WHERE resource_id = :r"
                                     " ORDER BY occurred_at"), {"r": report_id}).all()

@@ -80,8 +80,10 @@ def test_causal_claims_need_a_recorded_causal_link_and_structure_is_not_a_cause(
     assert (true_cause["status"], true_cause["reason"]) == ("verified", "causal_link_recorded")
     assert (structural["status"], structural["reason"]) == ("unsupported", "causal_link_not_in_evidence")
     assert body["outcome"] == "answered" and body["missing"] == []
-    with owner_conn() as conn:                      # the assistant's graph read is in the read log (INT-09)
-        assert conn.execute(text("SELECT operation, outcome FROM core.graph_read_log")).all() == [("assistant", "ok")]
+    with owner_conn() as conn:                      # the assistant's graph reads are in the read log (INT-09):
+        # the planned subject, and A17, which the question names and no planned call looked up (F3, 2026-11-04)
+        assert conn.execute(text("SELECT operation, outcome FROM core.graph_read_log")).all() == [
+            ("assistant", "ok"), ("assistant", "ok")]
 
 
 def test_relationship_claims_and_a_stale_projection(login, graph_demo):
@@ -487,3 +489,63 @@ def test_cancel_flag_stops_generation_mid_answer(login, graph_demo):
     with owner_conn() as conn:
         assert conn.execute(text("SELECT stage, status, error_code FROM core.ai_runs ORDER BY created_at DESC LIMIT 1")).one() \
             == ("answer", "error", "CLIENT_CANCELLED")
+
+
+def _anchors(principal_client_email, question):
+    from abteilo.db import transaction
+    from abteilo.security import login as sign_in, resolve_session
+    from tests.conftest import PASSWORD
+
+    p = resolve_session(sign_in(principal_client_email, PASSWORD).token)
+    with transaction(p.company_id, p.user_id) as conn:
+        from abteilo import graph
+        return [a.label for a in graph_source.anchor_entities(conn, graph.graph_access(conn, p), question)]
+
+
+def test_question_anchors_are_visible_unambiguous_and_actually_asked_about(graph_demo):
+    """F3 (2026-11-04): only records the question really names. Never a hidden record, a name two visible records
+    share, an excluded name or an example."""
+    sara, jonas = "sara.koch@bina.example", "jonas.becker@bina.example"
+    rig = "What is the thermal test rig purchase for, and what is the status of that project?"
+    assert _anchors(sara, rig) == ["Thermal test rig"]
+    assert _anchors(jonas, "Which tasks of project A17 are blocked?") == ["A17 Cooling System Redesign"]
+    assert _anchors(sara, "Which tasks of project A17 are blocked?") == []                  # hidden from Finance
+    assert _anchors(jonas, "Which purchases other than the thermal test rig are pending?") == []    # excluded
+    assert _anchors(jonas, "Is a request such as Thermal test rig approved quickly?") == []        # an example
+    assert _anchors(jonas, "Is the thermal test rig ordered, and is A17 blocked?") == [
+        "Thermal test rig", "A17 Cooling System Redesign"]                                  # question order
+    with owner_conn() as conn:
+        conn.execute(text(
+            "INSERT INTO core.purchase_requests (id, company_id, department_id, title, justification, amount_cents,"
+            " period, requested_by) SELECT gen_random_uuid(), d.company_id, d.id, 'Thermal test rig', 'Second rig.',"
+            " 50000, '2026-Q4', u.id FROM core.departments d, core.users u"
+            " WHERE d.template = 'it_security' AND u.email = 'tim.schulz@bina.example'"))
+    project_company(graph_demo)
+    assert _anchors(sara, rig) == []                                                        # Finance sees two
+    assert _anchors(jonas, rig) == ["Thermal test rig"]                                     # Jonas sees his own
+
+
+def test_a_named_record_the_planner_skipped_is_looked_up_within_bounds(login, graph_demo):
+    """B3 (2026-11-04): the planner searched documents for the rig and asked the graph about A17, hidden from Sara.
+    The rig the question names is now read too; the hidden project is never named."""
+    sara = login("sara.koch@bina.example")
+    finance = department_id(sara, "Finance")
+    question = "What is the thermal test rig purchase for, and what is the status of that project?"
+    answer = {"summary": "The thermal test rig purchase request is submitted.", "summary_evidence_ids": ["E1"],
+              "claims": [{"text": "The thermal test rig purchase request is submitted.", "evidence_ids": ["E1"],
+                          "type": "current_state"}]}
+    _script({"needs": [{"type": "open", "subject": "thermal test rig purchase"}],
+             "tool_calls": [{"tool": "documents.search", "arguments": {"query": "thermal test rig purchase purpose"}},
+                            {"tool": "graph.related", "arguments": {"subject": "A17"}}]}, answer)
+    body = _ask(sara, finance, question).json()
+    titles = [e["title"] for e in body["evidence"]]
+    assert "Relationships of Thermal test rig" in titles and "graph.related" in body["tools_used"]
+    assert "Cooling System Redesign" not in json.dumps(body)
+    with owner_conn() as conn:
+        assert conn.execute(text("SELECT count(*) FROM core.graph_read_log WHERE operation = 'assistant'"
+                                 " AND outcome = 'ok' AND root_kind = 'purchase_request'")).scalar() == 1
+    # Four planned calls use the whole bound: nothing is added.
+    calls = [{"tool": "documents.search", "arguments": {"query": f"rig {i}"}} for i in range(4)]
+    _script({"needs": [{"type": "open", "subject": "thermal test rig purchase"}], "tool_calls": calls}, answer)
+    body = _ask(sara, finance, question).json()
+    assert "Relationships of Thermal test rig" not in [e["title"] for e in body["evidence"]]

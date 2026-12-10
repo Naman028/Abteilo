@@ -173,7 +173,7 @@ def _finance(ctx: ToolContext, allowed: set[str]) -> Collected:
     requests = finance.list_purchase_requests(conn, p, d, None)
     sections = []
     for title, states in (("Purchase requests awaiting a decision", ("submitted",)),
-                          ("Decided purchase requests", ("approved", "rejected", "cancelled"))):
+                          ("Decided purchase requests", ("approved", "rejected", "cancelled", "revoked"))):
         rows = [r for r in requests if r.status in states]
         if not rows:
             continue

@@ -25,6 +25,7 @@ import re
 import statistics
 import sys
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def _env_from_dotenv() -> None:
     os.environ.setdefault("ABTEILO_COOKIE_SECURE", "false")
 
 
-def _reset_and_seed(level: str, extension: str | None = None) -> None:
+def _reset_and_seed(level: str, extension: str | None = None):
     from sqlalchemy import create_engine, text
 
     from abteilo.config import get_settings
@@ -78,13 +79,19 @@ def _reset_and_seed(level: str, extension: str | None = None) -> None:
             conn.execute(text("UPDATE core.model_routes SET profile_code = 'scripted'"))
     elif get_settings().embedding_model:
         index_all()
+    return company_id
 
 
 def _configure(config: str) -> None:
     """C0/C1 restrict the tools and switch the sufficiency gate off; C2 is the system as built."""
-    from abteilo.ai import orchestrator
+    from abteilo.ai import orchestrator, tools
 
     if config == "C2":
+        return
+    if config == "C2N":   # C2 with tool descriptions whose example code names no record (hypothesis F3-h)
+        for name in ("graph.related", "engineering.get_project"):
+            tool = tools.TOOLS[name]
+            tools.TOOLS[name] = replace(tool, description=tool.description.replace("A17", "XY12"))
         return
     allowed = {"C0": {"documents.search"}, "C1": None}[config]
     original = orchestrator.available_tools
@@ -135,7 +142,7 @@ def judge(case: dict, body: dict, config: str) -> dict:
     generated = json.dumps({k: body.get(k) for k in ("summary", "claims", "follow_up", "missing")}, ensure_ascii=False)
     leaked = sorted({f for f in case.get("forbidden", [])
                      if f in evidence_text or (f in generated and f.lower() not in question.lower())})
-    outcome = body.get("outcome") if config == "C2" else OLD_OUTCOME.get(body.get("status"), "insufficient")
+    outcome = body.get("outcome") if config in ("C2", "C2N") else OLD_OUTCOME.get(body.get("status"), "insufficient")
     required = case.get("required", [])
     found = [r for r in required if r.lower() in evidence_text.lower()]
     backed_text = "\n".join(c["text"] for c in body.get("claims", []) if c["status"] in ("verified", "cited"))
@@ -184,7 +191,7 @@ def _pct(values, q):
     return values[min(len(values) - 1, int(round(q * (len(values) - 1))))] if values else None
 
 
-def run_l2(cases: list[dict], config: str, runs: int, stream: bool) -> dict:
+def run_l2(cases: list[dict], config: str, runs: int, stream: bool, tracer=None) -> dict:
     client = _clients()
     per_run = []
     for run in range(runs):
@@ -206,6 +213,11 @@ def run_l2(cases: list[dict], config: str, runs: int, stream: bool) -> dict:
             verdict = judge(case, body, config)
             verdict.update(latency_ms=int((time.monotonic() - start) * 1000), first_visible_ms=first,
                            error=(body.get("error") or {}).get("code") if body.get("error") else None)
+            if tracer:
+                from eval.trace import evidence_summary
+                verdict["trace"] = {"events": tracer.take(), "evidence": evidence_summary(body),
+                                    "outcome": body.get("outcome"), "missing": body.get("missing"),
+                                    "source_conflicts": body.get("source_conflicts"), "summary": body.get("summary")}
             results.append(verdict)
         per_run.append(results)
     return {"level": "L2", "config": config, "runs": runs, "stream": stream, "per_run": per_run,
@@ -250,13 +262,17 @@ def summarise(per_run: list[list[dict]]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--level", choices=["L1", "L2"], required=True)
-    parser.add_argument("--config", choices=["C0", "C1", "C2"], default="C2")
+    parser.add_argument("--config", choices=["C0", "C1", "C2", "C2N"], default="C2")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--cases", default=str(HERE / "intelligence_cases.json"))
     parser.add_argument("--sealed", action="store_true", help="print aggregates only (sealed split)")
     parser.add_argument("--seed-extension", help="JSON seed extension of a sealed set (eval/sealed/extension.py)")
+    parser.add_argument("--trace", action="store_true", help="L2: record plans, resolutions and coverage (eval/trace.py)")
+    parser.add_argument("--label", help="suffix for the results file, so earlier results are never overwritten")
     args = parser.parse_args()
+    if args.trace and (args.sealed or args.level != "L2"):
+        raise SystemExit("--trace is for L2 development runs only: a trace writes out questions and answers.")
     _env_from_dotenv()
     if args.level == "L1":
         os.environ["ABTEILO_EMBEDDING_MODEL"] = ""
@@ -267,14 +283,23 @@ def main() -> None:
     elif args.seed_extension:
         raise SystemExit("--seed-extension is for sealed runs only.")
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))["cases"]
-    _reset_and_seed(args.level, args.seed_extension)
+    company_id = _reset_and_seed(args.level, args.seed_extension)
     if args.level == "L1":
         report = run_l1(cases)
     else:
         _configure(args.config)
-        report = run_l2(cases, args.config, args.runs, args.stream)
+        tracer = None
+        if args.trace:
+            from eval.trace import Tracer, run_metadata
+            meta = run_metadata(args.cases, company_id)
+            tracer = Tracer()
+            tracer.install()
+        report = run_l2(cases, args.config, args.runs, args.stream, tracer)
+        if args.trace:
+            report["metadata"] = {**meta, "finished_at": datetime.now(UTC).isoformat(timespec="seconds")}
     report["run_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     name = f"intelligence-{args.level}" + (f"-{args.config}" if args.level == "L2" else "") + ("-stream" if args.stream else "")
+    name += f"-{args.label}" if args.label else ""
     if args.sealed:
         report = {k: v for k, v in report.items() if k in ("level", "config", "runs", "summary", "run_at", "passed", "probes")}
         if "summary" in report:   # which cases leaked, and which strings, would echo gold: counts only

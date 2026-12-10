@@ -1,4 +1,5 @@
-import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon as Glyph } from "./icons";
 import { ApiError, api, streamEvents } from "../api";
 import { useLoad } from "../hooks";
 import type { AssistantPayload, AssistantReply, ChatMessage, Claim, Conversation, DocumentContent, Evidence, ReportRef } from "../types";
@@ -72,8 +73,19 @@ type Turn = { role: "user"; text: string } | { role: "assistant"; payload: Live;
 /** Space below the chat inside the page, so the chat column ends at the bottom of the window. */
 const BOTTOM_GAP = 32;   // matches .main bottom padding, so the page itself never scrolls
 
+/** What the context panel says about the answer's scope; the panel appears only when this is given. */
+export interface ContextInfo { scopeName: string; access: string }
+
 /** departmentId null = owner workspace. */
-export default function Assistant({ departmentId, examples }: { departmentId: string | null; examples: string[] }) {
+export default function Assistant({ departmentId, examples, context, composerExtra, initialAsk, initialOpen, title }: {
+  departmentId: string | null;
+  examples: string[];
+  context?: ContextInfo;
+  composerExtra?: ReactNode;
+  initialAsk?: string;
+  initialOpen?: string;
+  title?: ReactNode;
+}) {
   const listPath = departmentId ? `/api/conversations?department_id=${departmentId}` : "/api/conversations";
   const conversations = useLoad<Conversation[]>(listPath);
   const [active, setActive] = useState<string | null>(null);
@@ -193,13 +205,29 @@ export default function Assistant({ departmentId, examples }: { departmentId: st
     }
   };
 
+  // A question handed over from Today or search is asked once; a timer keeps StrictMode's re-mount from asking twice.
+  const handed = useRef(false);
+  useEffect(() => {
+    if (handed.current || (!initialAsk && !initialOpen)) return;
+    const t = setTimeout(() => {
+      handed.current = true;
+      if (initialOpen) open(initialOpen);
+      else if (initialAsk) send(undefined, initialAsk);
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const lastReply = [...turns].reverse().find((t) => t.role === "assistant") as { payload: Live } | undefined;
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
   };
 
   return (
-    <div className="assistant" ref={shell} style={{ height }}>
+    <div className={`assistant${context ? " with-context" : ""}`} ref={shell} style={{ height }}>
       <nav className="chat-history" aria-label="Chats">
+        {title}
         <button className="new-chat" onClick={startNew}>{Icon.plus} New chat</button>
         <div className="history-label">Recent</div>
         <div className="conv-list">
@@ -216,7 +244,7 @@ export default function Assistant({ departmentId, examples }: { departmentId: st
           <div className="thread">
             {turns.length === 0 && (
               <div className="welcome">
-                <h2>How can I help?</h2>
+                <h2 className="display">The answer, with the context.</h2>
                 <p className="sub">Answers use only company data you may open, and every statement is checked before it
                   appears. Ask for a PDF or Word report and it is written for you.</p>
                 <div className="suggestions">
@@ -243,6 +271,7 @@ export default function Assistant({ departmentId, examples }: { departmentId: st
                       placeholder="Ask anything about your work, or ask for a report…"
                       onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
             <div className="composer-row">
+              {composerExtra}
               <select value={mode} onChange={(e) => setMode(e.target.value as "general" | "heavy")} aria-label="Model">
                 <option value="general">General</option>
                 <option value="heavy">Heavy</option>
@@ -259,7 +288,35 @@ export default function Assistant({ departmentId, examples }: { departmentId: st
           <div className="composer-hint">✓ checked against company data · ≈ cited, not proven · ? not supported</div>
         </form>
       </section>
+      {context && <ContextPanel info={context} payload={lastReply?.payload} />}
     </div>
+  );
+}
+
+/** "Context used": the scope, the person's access, and every source behind the latest answer. */
+function ContextPanel({ info, payload }: { info: ContextInfo; payload?: Live }) {
+  const evidence = payload?.evidence ?? [];
+  return (
+    <aside className="context-panel" aria-label="Context used">
+      <h2 className="serif section-title">Context used</h2>
+      <dl className="context-facts">
+        <div><dt>{Glyph.layers}Scope</dt><dd>{info.scopeName}</dd></div>
+        <div><dt>{Glyph.lock}Your access</dt><dd>{info.access}</dd></div>
+      </dl>
+      {evidence.length > 0 ? (
+        <ol className="timeline sources">
+          {evidence.map((e) => (
+            <li key={e.id} className={e.freshness === "projection_stale" ? "stale" : ""}>
+              <span className="src-head">{Glyph.doc}<strong>{e.title}</strong><span className="sub"> · {AUTHORITY[e.kind] ?? e.kind}</span></span>
+              <span className="sub">[{e.id}]{e.as_of ? ` · as of ${new Date(e.as_of).toLocaleString("de-DE")}` : ""}
+                {e.freshness && FRESHNESS[e.freshness] ? ` · ${FRESHNESS[e.freshness]}` : ""}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="sub">Sources appear here as the answer is checked. Only data you may open is used.</p>
+      )}
+    </aside>
   );
 }
 
@@ -375,11 +432,11 @@ function Reply({ payload, conversationId, messageId }: { payload: Live; conversa
                 {c.text}
                 {c.status !== "verified" && c.reason && <span className="sub"> — {REASONS[c.reason] ?? c.reason}</span>}
                 {c.status === "verified" && c.reason === "causal_link_recorded" && <span className="sub"> — {REASONS[c.reason]}</span>}
-                {c.status === "verified" && c.conflicts.length > 0 && (
-                  <span className="sub"> — {c.conflicts.join(", ")} disagrees; the live record is used</span>
+                {c.status === "verified" && (c.conflicts ?? []).length > 0 && (
+                  <span className="sub"> — {(c.conflicts ?? []).join(", ")} disagrees; the live record is used</span>
                 )}
               </span>
-              {c.evidence_ids.map((id) => (
+              {(c.evidence_ids ?? []).map((id) => (
                 <button type="button" key={id} className="ev-chip" aria-expanded={openId === id}
                         onClick={() => setOpenId(openId === id ? null : id)}>{id}</button>
               ))}

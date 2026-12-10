@@ -32,6 +32,10 @@ class Evidence:
     as_of: datetime | None = None  # document version date; live records are stamped at query time
     freshness: str = "live"        # live | current_version | projection | projection_stale
     edges: tuple[EdgeFact, ...] = ()  # relationship evidence: the edges behind `content`, for the verifier
+    # Every record of its kind in its scope that the principal may see is listed (nothing cut by a bound), so a
+    # list or a count can be read from it. Relationship and document evidence never are.
+    complete: bool = False
+    root_ref: str | None = None       # relationship evidence: the record whose neighbourhood it is
 
 
 class ToolDegraded(Exception):
@@ -77,7 +81,7 @@ class RelatedArgs(BaseModel):
 
 class StatusArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    status: Literal["submitted", "approved", "rejected", "cancelled", "proposed"] | None = None
+    status: Literal["submitted", "approved", "rejected", "cancelled", "revoked", "proposed"] | None = None
 
 
 @dataclass(frozen=True)
@@ -128,10 +132,16 @@ def _related(ctx: ToolContext, args: RelatedArgs) -> list[Evidence]:
         result = graph_source.related(ctx.conn, ctx.principal, args.subject, args.depth)
     except graph_source.GraphDegraded as exc:
         raise ToolDegraded(exc.code) from exc
+    return relationship_evidence(result)
+
+
+def relationship_evidence(result) -> list[Evidence]:
+    """Evidence item for a graph relationship result (marked stale when the projection is old)."""
     if result is None:
         return []
     return [Evidence("relationship", f"Relationships of {result.root_label}", "graph_relationships", None, result.content,
-                     result.projected_at, freshness="projection_stale" if result.stale else "projection", edges=result.edges)]
+                     result.projected_at, freshness="projection_stale" if result.stale else "projection", edges=result.edges,
+                     root_ref=result.root_ref_id)]
 
 
 def _list_projects(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
@@ -144,7 +154,8 @@ def _list_projects(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
     lines = [f"{p.code} | {p.name} | status={p.status} | open_tasks={p.open_tasks} | blocked_tasks={p.blocked_tasks}"
              for p in projects]
     lines += [f"blocked task in {code}: {title}" for code, title in blocked]
-    return [Evidence("record", "Engineering projects", "project_list", None, "\n".join(lines) or "No projects.")]
+    return [Evidence("record", "Engineering projects", "project_list", None, "\n".join(lines) or "No projects.",
+                     complete=len(projects) < 200 and len(blocked) < 50)]
 
 
 def _get_project(ctx: ToolContext, args: ProjectArgs) -> list[Evidence]:
@@ -157,22 +168,25 @@ def _get_project(ctx: ToolContext, args: ProjectArgs) -> list[Evidence]:
     # One line per fact-bearing entity, so a status is checked against the right subject.
     content = (f"Project {project.code} | {project.name} | status={project.status} | updated={project.updated_at:%Y-%m-%d}\n"
                f"description: {project.description}\ntasks of {project.code}:\n" + "\n".join(task_lines))
-    return [Evidence("record", f"Project {project.code}", "project", str(project.id), content[:MAX_EVIDENCE_CHARS])]
+    return [Evidence("record", f"Project {project.code}", "project", str(project.id), content[:MAX_EVIDENCE_CHARS],
+                     complete=len(tasks) <= 30 and len(content) <= MAX_EVIDENCE_CHARS)]
 
 
 def _budget_summary(ctx: ToolContext, args: PeriodArgs) -> list[Evidence]:
+    budgets = finance.budget_summary(ctx.conn, ctx.principal, ctx.department_id, args.period)
     lines = [f"{b.department_name} | {b.period} | budget={_money(b.budget_cents)} | approved={_money(b.approved_cents)}"
-             f" | pending={_money(b.pending_cents)} | remaining={_money(b.remaining_cents)}"
-             for b in finance.budget_summary(ctx.conn, ctx.principal, ctx.department_id, args.period)]
-    return [Evidence("record", "Budget summary", "budget_summary", None, "\n".join(lines) or "No budgets recorded.")]
+             f" | pending={_money(b.pending_cents)} | remaining={_money(b.remaining_cents)}" for b in budgets]
+    return [Evidence("record", "Budget summary", "budget_summary", None, "\n".join(lines) or "No budgets recorded.",
+                     complete=len(budgets) < 200)]
 
 
 def _purchase_requests(ctx: ToolContext, args: StatusArgs) -> list[Evidence]:
-    status = args.status if args.status in ("submitted", "approved", "rejected", "cancelled") else None
-    rows = finance.list_purchase_requests(ctx.conn, ctx.principal, ctx.department_id, status)[:25]
+    status = args.status if args.status in ("submitted", "approved", "rejected", "cancelled", "revoked") else None
+    found = finance.list_purchase_requests(ctx.conn, ctx.principal, ctx.department_id, status)
     lines = [f"{r.title} | {r.department_name} | {_money(r.amount_cents)} | {r.period} | status={r.status}"
-             f" | requested_by={_person(r.requester_name, r.requester_active)}" for r in rows]
-    return [Evidence("record", "Purchase requests", "purchase_requests", None, "\n".join(lines) or "No purchase requests.")]
+             f" | requested_by={_person(r.requester_name, r.requester_active)}" for r in found[:25]]
+    return [Evidence("record", "Purchase requests", "purchase_requests", None, "\n".join(lines) or "No purchase requests.",
+                     complete=len(found) <= 25)]
 
 
 def _my_leave(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
@@ -180,22 +194,25 @@ def _my_leave(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
     lines = [f"year={s.year} total_days={s.days_total} approved_days={s.days_approved} pending_days={s.days_pending}"
              f" remaining_days={s.days_remaining}"]
     lines += [f"- {r.start_date} to {r.end_date} | {r.days} days | status={r.status}" for r in s.requests[:20]]
-    return [Evidence("record", "Your leave balance", "leave_summary", None, "\n".join(lines))]
+    return [Evidence("record", "Your leave balance", "leave_summary", None, "\n".join(lines),
+                     complete=len(s.requests) <= 20)]
 
 
 def _pending_leave(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
-    rows = hr.pending_leave(ctx.conn, ctx.principal, ctx.department_id)[:25]
+    found = hr.pending_leave(ctx.conn, ctx.principal, ctx.department_id)
     lines = [f"{_person(r.employee_name, r.employee_active)} | {r.start_date} to {r.end_date} | {r.days} days"
-             f" | status={r.status}" for r in rows]
-    return [Evidence("record", "Pending leave requests", "leave_requests", None, "\n".join(lines) or "None pending.")]
+             f" | status={r.status}" for r in found[:25]]
+    return [Evidence("record", "Pending leave requests", "leave_requests", None, "\n".join(lines) or "None pending.",
+                     complete=len(found) <= 25)]
 
 
 def _access_requests(ctx: ToolContext, args: StatusArgs) -> list[Evidence]:
     status = args.status if args.status in ("proposed", "approved", "rejected") else None
-    rows = it.list_access_requests(ctx.conn, ctx.principal, ctx.department_id, status)[:25]
+    found = it.list_access_requests(ctx.conn, ctx.principal, ctx.department_id, status)
     lines = [f"{_person(r.target_name, r.target_active)} | role={r.role_code} | dept={r.department_name or 'company'} | status={r.status}"
-             f" | proposed_by={_person(r.proposer_name, r.proposer_active)}" for r in rows]
-    return [Evidence("record", "Access requests", "access_requests", None, "\n".join(lines) or "No access requests.")]
+             f" | proposed_by={_person(r.proposer_name, r.proposer_active)}" for r in found[:25]]
+    return [Evidence("record", "Access requests", "access_requests", None, "\n".join(lines) or "No access requests.",
+                     complete=len(found) <= 25)]
 
 
 def _role_catalog(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
@@ -222,7 +239,9 @@ def _company_overview(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
     lines += [f"Department {d.name} | members={d.members} | active_projects={d.active_projects}"
               f" | blocked_projects={d.blocked_projects} | pending_purchases={d.pending_purchases} | documents={d.documents}"
               for d in o.departments]
-    return [Evidence("aggregate", "Company overview", "company_overview", None, "\n".join(lines)[:MAX_EVIDENCE_CHARS])]
+    content = "\n".join(lines)
+    return [Evidence("aggregate", "Company overview", "company_overview", None, content[:MAX_EVIDENCE_CHARS],
+                     complete=len(content) <= MAX_EVIDENCE_CHARS)]
 
 
 def _department_activity(ctx: ToolContext, _: NoArgs) -> list[Evidence]:

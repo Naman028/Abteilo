@@ -377,6 +377,25 @@ def _workspace(conn, p: Principal, department_id: UUID) -> orchestrator.Workspac
 _REVOKED = "You no longer have access to some of the information in this document, so it cannot be downloaded."
 
 
+class ReportListItem(BaseModel):
+    id: UUID
+    title: str
+    kind: str
+    complete: bool
+    created_at: datetime
+    expires_at: datetime
+
+
+@router.get("/reports", response_model=list[ReportListItem])
+def api_list_reports(p: Principal = Depends(current_principal)):
+    """The signed-in person's own unexpired reports, newest first. Owner-private through RLS; opening one
+    re-checks permissions (see the download endpoint)."""
+    with tx(p) as conn:
+        rows = conn.execute(text("SELECT id, title, kind, complete, created_at, expires_at FROM conv.reports"
+                                 " WHERE expires_at > now() ORDER BY created_at DESC LIMIT 200")).mappings().all()
+    return [ReportListItem(**r) for r in rows]
+
+
 @router.get("/reports/{report_id}")
 def api_download_report(report_id: UUID, format: ReportFormat = "pdf", p: Principal = Depends(current_principal)):
     """A generated report as PDF or Word. Owner-private (RLS); permissions are re-checked now, not at creation."""
@@ -430,6 +449,8 @@ def api_export_answer(conversation_id: UUID, message_id: UUID, format: ReportFor
 
 def answer_export(payload: dict, sources: list[Source], *, company: str, scope: str, author: str, question: str,
                   answered_at: datetime) -> Report:
+    """Turn a verified assistant answer into a report: claims grouped by type with their sources; claims that are
+    not backed by evidence are left out and counted."""
     evidence = {s.id: s for s in sources}
     grouped: dict[str, list[Statement]] = {}
     left_out = 0
@@ -458,6 +479,7 @@ def _stamp(at: datetime) -> str:
 
 
 def filename(report: Report, fmt: ReportFormat) -> str:
+    """Download file name: ``abteilo-<scope-title-slug>-<date>.<fmt>``."""
     name = report.title if report.scope.lower() in report.title.lower() else f"{report.scope} {report.title}"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:80]
     return f"abteilo-{slug}-{report.generated_at:%Y-%m-%d}.{fmt}"
@@ -510,6 +532,7 @@ def _fit(s: str) -> str:
 
 
 def render_pdf(r: Report) -> bytes:
+    """Render a report as PDF (embedded fonts, sources as a numbered list)."""
     ink, muted, line, head_bg = (colors.HexColor("#1f2328"), colors.HexColor("#5b636e"), colors.HexColor("#d8dde3"),
                                  colors.HexColor("#f2f4f6"))
     base = dict(fontName="Vera", textColor=ink)
@@ -592,6 +615,7 @@ def render_pdf(r: Report) -> bytes:
 
 
 def render_docx(r: Report) -> bytes:
+    """Render a report as a Word document with the same structure as the PDF."""
     doc = Document()
     doc.core_properties.title = r.title
     doc.core_properties.author = "Abteilo"
@@ -669,6 +693,7 @@ MEDIA = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-offic
 
 
 def render(report: Report, fmt: ReportFormat) -> bytes:
+    """Render a report in the requested format (pdf or docx)."""
     return render_pdf(report) if fmt == "pdf" else render_docx(report)
 
 

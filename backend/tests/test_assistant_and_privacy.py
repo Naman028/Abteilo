@@ -159,7 +159,7 @@ def test_plan_schema_constrains_each_tools_arguments(login):
     assert calls["it.list_access_requests"] == "StatusArgs" and "finance.budget_summary" not in calls
     status = schema["$defs"]["StatusArgs"]["properties"]["status"]["anyOf"][0]
     assert "open" not in status["enum"] and "proposed" in status["enum"]
-    assert "one of submitted|approved|rejected|cancelled|proposed" in scripted.calls[0]["system"]
+    assert "one of submitted|approved|rejected|cancelled|revoked|proposed" in scripted.calls[0]["system"]
 
 
 def test_external_provider_requires_owner_opt_in(login):
@@ -247,7 +247,9 @@ def test_facts_are_checked_on_the_subject_line_and_nothing_rides_on_them():
         ("Jonas Becker is assigned to the task of connecting line 2 PLC data in project B24.", ["E2"],
          "cited", "subject_identity_not_established"),
         ("Project B24 is active.", ["E2"], "verified", None),
-        ("Project B24 is active but stalled waiting for supplier access.", ["E2"], "cited", "narrative_beyond_record"),
+        # Waiting for something is a dependency (E3, 2026-11-04): checked like a cause, and no source states it.
+        ("Project B24 is active but stalled waiting for supplier access.", ["E2"], "unsupported",
+         "causal_link_not_in_evidence"),
     ]
     results = verify_claims([(t, ids) for t, ids, _, _ in cases], {"E1": project, "E2": other})
     assert [(r.status, r.reason) for r in results] == [(s, why) for _, _, s, why in cases]
@@ -272,3 +274,44 @@ def test_identity_never_lends_facts_across_similar_records():
     ]
     results = verify_claims([(t, ["E1"]) for t, _, _ in cases], evidence)
     assert [(r.status, r.reason) for r in results] == [(s, why) for _, s, why in cases]
+
+
+def test_retention_context_cannot_delete_chats_that_have_not_expired(login, demo):
+    """The age limit lives in the database policy, so a bug in the purge code cannot delete young chats."""
+    from abteilo.db import transaction
+
+    jonas, owner = login("jonas.becker@bina.example"), login("owner@bina.example")
+    _ask(jonas, department_id(jonas, "Engineering"), "keep me", {"tool_calls": []}, {"summary": "ok", "claims": []})
+    owner.put("/api/admin/settings", json={"chat_retention_days": 30, "external_ai_enabled": False})
+    with transaction(demo, retention_job=True) as conn:
+        assert conn.execute(text("SELECT count(*) FROM conv.conversations")).scalar() == 1  # the purge still sees it
+        assert conn.execute(text("DELETE FROM conv.conversations")).rowcount == 0
+        assert conn.execute(text("DELETE FROM conv.messages")).rowcount == 0
+    with owner_conn(user_id("jonas.becker@bina.example")) as conn:
+        conn.execute(text("UPDATE conv.conversations SET last_message_at = now() - interval '31 days'"))
+    with transaction(demo, retention_job=True) as conn:
+        assert conn.execute(text("DELETE FROM conv.conversations")).rowcount == 1
+        assert conn.execute(text("SELECT count(*) FROM conv.messages")).scalar() == 0  # messages go with their chat
+
+
+def test_one_person_cannot_occupy_the_shared_model_server(login, monkeypatch):
+    import pytest
+
+    from abteilo import assistant
+    from abteilo.config import get_settings
+    from abteilo.errors import AssistantRateLimited
+
+    jonas = login("jonas.becker@bina.example")
+    eng = department_id(jonas, "Engineering")
+    monkeypatch.setattr(get_settings(), "assistant_max_runs", 1)
+    assert _ask(jonas, eng, "first", {"tool_calls": []}, {"summary": "ok", "claims": []}).status_code == 200
+    refused = _ask(jonas, eng, "second", {"tool_calls": []}, {"summary": "ok", "claims": []})
+    assert refused.status_code == 429 and refused.json()["error"]["code"] == "ASSISTANT_RATE_LIMITED"
+
+    monkeypatch.setattr(get_settings(), "assistant_max_in_flight", 1)
+    me = user_id("jonas.becker@bina.example")
+    with assistant._generation_slot(me):
+        with pytest.raises(AssistantRateLimited), assistant._generation_slot(me):
+            pass
+    with assistant._generation_slot(me):   # released again, even after the refusal
+        pass

@@ -144,6 +144,7 @@ def extract_version(company_id: UUID, version: dict) -> int:
 
 
 def extract_company(company_id: UUID, limit: int = VERSIONS_PER_RUN) -> ExtractionRun:
+    """Extract relationship candidates from up to ``limit`` current document versions of one company."""
     with transaction(company_id) as conn:
         versions = [dict(r) for r in conn.execute(text(
             "SELECT v.id, v.document_id, v.content, d.department_id, d.title FROM core.documents d"
@@ -166,6 +167,7 @@ def extract_company(company_id: UUID, limit: int = VERSIONS_PER_RUN) -> Extracti
 
 
 def extract_all() -> ExtractionRun:
+    """Run extraction for every company when graph extraction is enabled."""
     if not get_settings().graph_extraction_enabled:
         return ExtractionRun()
     with transaction() as conn:

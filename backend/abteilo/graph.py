@@ -118,6 +118,7 @@ class GraphAccess:
 
 
 def graph_access(conn: Connection, p: Principal) -> GraphAccess:
+    """What the person may see in the knowledge graph: departments per module and document visibility."""
     modules: dict[str, set[UUID]] = {}
     for dept_id, module in conn.execute(text(
             "SELECT m.department_id, m.module_code FROM core.department_modules m"
@@ -223,6 +224,8 @@ def _edge_view(row: dict, evidence: dict[UUID, list[GraphEvidence]]) -> GraphEdg
 
 
 def neighbourhood(conn: Connection, p: Principal, kind: str, ref_id: UUID, depth: int = 2) -> Neighbourhood:
+    """Entities and relationships around one entity, up to ``depth`` hops, limited to what the person may read.
+    Marks the result truncated when the node limit is reached."""
     _bounded(conn)
     access = graph_access(conn, p)
     root = find_entity(conn, access, kind, ref_id)
@@ -369,6 +372,8 @@ def list_candidates(conn: Connection, p: Principal, department_id: UUID) -> list
 
 
 def decide_candidate(conn: Connection, p: Principal, candidate_id: UUID, decision: str) -> DecisionResult:
+    """Accept or reject a proposed relationship (graph candidate) the person may review. The candidate row is
+    locked, so it is decided once."""
     access = graph_access(conn, p)
     locked = conn.execute(text("SELECT status FROM core.graph_candidates WHERE id = :id FOR UPDATE"),
                           {"id": candidate_id}).first()
@@ -434,6 +439,7 @@ def _logged(p: Principal, request: Request, operation: str, depth: int, run, **i
 @router.get("/graph/{kind}/{ref_id}/neighbourhood", response_model=Neighbourhood)
 def api_neighbourhood(kind: EntityKind, ref_id: UUID, request: Request, depth: int = Query(2, ge=1, le=3),
                       p: Principal = Depends(current_principal)):
+    """Relationships around an entity (1-3 hops). Every read is logged."""
     def run():
         with tx(p) as conn:
             return neighbourhood(conn, p, kind, ref_id, depth)
@@ -443,6 +449,7 @@ def api_neighbourhood(kind: EntityKind, ref_id: UUID, request: Request, depth: i
 @router.get("/graph/path", response_model=PathResult)
 def api_path(source: UUID, target: UUID, request: Request, max_depth: int = Query(4, ge=1, le=4),
              p: Principal = Depends(current_principal)):
+    """Shortest visible path between two entities (up to 4 hops). Every read is logged."""
     def run():
         with tx(p) as conn:
             return path(conn, p, source, target, max_depth)
@@ -451,6 +458,7 @@ def api_path(source: UUID, target: UUID, request: Request, max_depth: int = Quer
 
 @router.get("/departments/{department_id}/graph/candidates", response_model=list[CandidateView])
 def api_candidates(department_id: UUID, p: Principal = Depends(current_principal)):
+    """Proposed relationships waiting for review in a department."""
     with tx(p) as conn:
         load_department(conn, department_id, "documents")
         return list_candidates(conn, p, department_id)
@@ -458,6 +466,7 @@ def api_candidates(department_id: UUID, p: Principal = Depends(current_principal
 
 @router.post("/graph/candidates/{candidate_id}/decision", response_model=DecisionResult)
 def api_decide(candidate_id: UUID, body: CandidateDecision, p: Principal = Depends(current_principal)):
+    """Accept or reject a proposed relationship."""
     with tx(p) as conn:
         return decide_candidate(conn, p, candidate_id, body.decision)
 
@@ -486,6 +495,7 @@ class RebuildResult(BaseModel):
 
 @router.get("/admin/graph", response_model=GraphStatus)
 def api_graph_status(p: Principal = Depends(current_principal)):
+    """State of the graph projection job (last run, outcome, error code). Requires ``company.settings.manage``."""
     p.require("company.settings.manage")
     with tx(p) as conn:
         state = conn.execute(text("SELECT last_started_at, last_finished_at, last_status, last_error_code, runs"

@@ -291,6 +291,7 @@ def project_company(company_id: UUID) -> ProjectionRun:
 
 
 def project_all() -> ProjectionRun:
+    """Rebuild the knowledge-graph projection for every company; one failure does not stop the others."""
     with transaction() as conn:
         companies = conn.execute(text("SELECT DISTINCT company_id FROM core.memberships")).scalars().all()
     total = ProjectionRun()

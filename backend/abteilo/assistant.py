@@ -12,6 +12,8 @@ import logging
 import threading
 import time
 from datetime import datetime
+from collections import Counter
+from contextlib import contextmanager
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -28,7 +30,8 @@ from abteilo.ai import orchestrator
 from abteilo.ai.providers import ChatMessage
 from abteilo.authz import Principal
 from abteilo.deps import current_principal, load_department, tx
-from abteilo.errors import AppError, Forbidden, NotFound
+from abteilo.config import get_settings
+from abteilo.errors import AppError, AssistantRateLimited, Forbidden, NotFound
 
 router = APIRouter(prefix="/api", tags=["assistant"])
 log = logging.getLogger("abteilo.assistant")
@@ -83,9 +86,39 @@ def _strip_payload(payload: dict) -> dict:
     return {**payload, "evidence": [{**e, "content": None} for e in payload.get("evidence", [])]}
 
 
+_in_flight: Counter = Counter()
+_in_flight_lock = threading.Lock()
+
+
+@contextmanager
+def _generation_slot(user_id: UUID):
+    """At most `assistant_max_in_flight` answers per person at once.
+    shortcut: counted per API process, so N processes allow N times as many; move to the database if the API scales out."""
+    with _in_flight_lock:
+        if _in_flight[user_id] >= get_settings().assistant_max_in_flight:
+            raise AssistantRateLimited()
+        _in_flight[user_id] += 1
+    try:
+        yield
+    finally:
+        with _in_flight_lock:
+            _in_flight[user_id] -= 1
+            if not _in_flight[user_id]:
+                del _in_flight[user_id]
+
+
 def _load(p: Principal, body: AskBody) -> tuple[orchestrator.Workspace, list[ChatMessage]]:
-    """Authorisation and history, before any model work starts (errors surface as normal HTTP errors)."""
+    """Authorisation, the per-person model budget and history, before any model work starts (errors surface as
+    normal HTTP errors). Recorded model calls count, including cancelled ones, so stopping a stream frees nothing."""
+    settings = get_settings()
     with tx(p) as conn:
+        recent = conn.execute(
+            text("SELECT count(*) FROM core.ai_runs WHERE user_id = :u"
+                 " AND created_at > now() - make_interval(mins => :w)"),
+            {"u": p.user_id, "w": settings.assistant_window_minutes},
+        ).scalar_one()
+        if recent >= settings.assistant_max_runs:
+            raise AssistantRateLimited()
         ws = _workspace(conn, p, body.department_id)
         history: list[ChatMessage] = []
         if body.conversation_id is not None:
@@ -139,13 +172,16 @@ def _persist(p: Principal, body: AskBody, result: orchestrator.AssistantResult) 
 
 @router.post("/assistant/messages", response_model=AssistantReply)
 def api_ask(body: AskBody, p: Principal = Depends(current_principal)):
+    """Ask the assistant in a workspace. Answers cite evidence the asker may read; each claim is marked verified,
+    cited or unsupported. A request for a PDF or Word report returns a report."""
     ws, history = _load(p, body)
     fmt = reports.requested_format(body.message)
-    if fmt:
-        result = next(r for kind, r in reports.generate(p, ws, body.message, fmt, body.mode, body.conversation_id)
-                      if kind == "result")
-    else:
-        result = orchestrator.run(p, ws, body.message, history, body.mode, body.conversation_id)
+    with _generation_slot(p.user_id):
+        if fmt:
+            result = next(r for kind, r in reports.generate(p, ws, body.message, fmt, body.mode, body.conversation_id)
+                          if kind == "result")
+        else:
+            result = orchestrator.run(p, ws, body.message, history, body.mode, body.conversation_id)
     return _persist(p, body, result)
 
 
@@ -194,6 +230,14 @@ async def api_ask_stream(body: AskBody, request: Request, p: Principal = Depends
 
     async def stream():
         started, first_visible = time.monotonic(), None
+        slot = _generation_slot(p.user_id)
+        try:
+            # Taken inside the stream so its `finally` always releases it; a busy person gets an error event.
+            slot.__enter__()
+        except AppError as exc:
+            yield _sse("error", {"code": exc.code, "message": exc.message, "request_id": request_id})
+            await run_in_threadpool(close_events)
+            return
         try:
             while True:
                 if await request.is_disconnected():
@@ -226,7 +270,10 @@ async def api_ask_stream(body: AskBody, request: Request, p: Principal = Depends
             # close it in a shielded scope so the cleanup is not itself cancelled.
             cancel.set()
             with anyio.CancelScope(shield=True):
-                await run_in_threadpool(close_events)
+                try:
+                    await run_in_threadpool(close_events)
+                finally:
+                    slot.__exit__(None, None, None)
 
     return _ClosingStreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -234,6 +281,7 @@ async def api_ask_stream(body: AskBody, request: Request, p: Principal = Depends
 
 @router.get("/conversations", response_model=list[ConversationView])
 def api_conversations(department_id: UUID | None = None, p: Principal = Depends(current_principal)):
+    """Your conversations, most recent first, optionally for one department."""
     with tx(p) as conn:
         rows = conn.execute(
             text("SELECT id, NULLIF(department_id, :owner) AS department_id, title, created_at, last_message_at"
@@ -246,6 +294,7 @@ def api_conversations(department_id: UUID | None = None, p: Principal = Depends(
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageView])
 def api_messages(conversation_id: UUID, p: Principal = Depends(current_principal)):
+    """Messages of one of your conversations. 404 when it is not yours or does not exist."""
     with tx(p) as conn:
         rows = conn.execute(
             text("SELECT id, role, content, payload, created_at FROM conv.messages WHERE conversation_id = :c"
@@ -259,6 +308,7 @@ def api_messages(conversation_id: UUID, p: Principal = Depends(current_principal
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
 def api_delete_conversation(conversation_id: UUID, p: Principal = Depends(current_principal)):
+    """Delete one of your conversations and its messages (GDPR Art. 17)."""
     with tx(p) as conn:
         deleted = conn.execute(text("DELETE FROM conv.conversations WHERE id = :c RETURNING id"), {"c": conversation_id}).first()
         if deleted is None:
@@ -267,5 +317,6 @@ def api_delete_conversation(conversation_id: UUID, p: Principal = Depends(curren
 
 @router.delete("/conversations", status_code=204)
 def api_delete_all_conversations(p: Principal = Depends(current_principal)):
+    """Delete all your conversations (GDPR Art. 17)."""
     with tx(p) as conn:
         conn.execute(text("DELETE FROM conv.conversations WHERE user_id = :u"), {"u": p.user_id})

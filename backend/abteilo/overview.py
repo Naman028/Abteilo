@@ -95,6 +95,8 @@ class Overview(BaseModel):
 
 
 def build_overview(conn: Connection, p: Principal) -> Overview:
+    """Aggregate company signals for the owner: members, pending decisions, blocked work, budget pressure and AI
+    usage. Counts only; no individual productivity figures."""
     head = conn.execute(text(
         f"SELECT c.name, now() AS generated_at, {_CURRENT_PERIOD} AS period,"
         " (SELECT count(*) FROM core.memberships m WHERE m.company_id = c.id AND m.status = 'active') AS members,"
@@ -178,6 +180,7 @@ def _ollama_up() -> bool:
 
 @router.get("/overview", response_model=Overview)
 def api_overview(p: Principal = Depends(current_principal)):
+    """The owner's company overview. Requires ``report.executive.read``."""
     p.require("report.executive.read")
     with tx(p) as conn:
         return build_overview(conn, p)

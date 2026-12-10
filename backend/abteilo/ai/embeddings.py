@@ -84,10 +84,12 @@ def set_embedder(embedder: "Embedder | None") -> None:
 
 
 def reset_embedder() -> None:
+    """Remove a test override of the embedder."""
     _override.clear()
 
 
 def get_embedder() -> Embedder | None:
+    """The configured embedder (or a test override); None when embeddings are disabled."""
     if _override:
         return _override[0]
     model = get_settings().embedding_model.strip()
@@ -102,4 +104,5 @@ def check_dimensions(vectors: list[list[float]], expected: int | None) -> None:
 
 
 def to_pgvector(vector: list[float]) -> str:
+    """Format a vector as a pgvector literal."""
     return "[" + ",".join(f"{x:.7g}" for x in vector) + "]"

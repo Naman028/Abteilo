@@ -49,7 +49,7 @@ TRUSTED_EDGE_AUTHORITIES = frozenset({"record", "reviewed"})
 MIN_NARRATIVE_OVERLAP = 0.6
 # Changed whenever a verification rule changes. Stored reports carry the version that checked them, so their
 # labels are never presented as current after the rules have moved on.
-VERIFIER_VERSION = "2026-10-23.7"
+VERIFIER_VERSION = "2026-11-04.1"
 
 _NUMBER = re.compile(r"\d[\d.,]*\d|\d")
 _EVIDENCE_REF = re.compile(r"\[?\bE\d+\b\]?")
@@ -60,18 +60,26 @@ _QUOTED = re.compile(r"[\"'“‘]([^\"'”’]{3,80})[\"'”’]")
 _NEGATION = re.compile(r"\b(not|no|none|nothing|nobody|without|no longer|isn't|aren't|wasn't|weren't|hasn't|haven't|"
                        r"never|neither|nor|nicht|nichts|kein|keine|keinen|keiner|keinem|ohne|nie|niemals)\b", re.I)
 _WORD = re.compile(r"[a-zäöüß]{4,}")
+# Waiting for a record or a step states a dependency, checked like a cause ("blocked and awaiting the order of a
+# replacement cooling module"); waiting for a decision is a status ("awaiting approval"). E3, 2026-11-04: "awaiting"
+# was read as the status "submitted", and "waiting for <record>" could be verified by word overlap alone.
+_DECISION = (r"(?:a |an |the |your |his |her |their |eine |die |der )?(?:approval|decision|review|sign-?off|confirmation|"
+             r"response|genehmigung|entscheidung|freigabe|prüfung)\b")
+_DEPENDENCY = rf"(?:awaiting|(?:is |are )?waiting (?:for|on)|waits (?:for|on)|wartet auf|warten auf)(?!\s+{_DECISION})"
+_DEPENDENCY_RE = re.compile(rf"\b{_DEPENDENCY}", re.I)
 # Causal connectors, by direction (English and German). Effect first: "<effect> because / blocked by <cause>".
 _CAUSAL = re.compile(r"\b(because(?: of)?|due to|caused by|as a result of|owing to|is blocked by|blocked by|"
                      r"(?:is )?held up by|(?:is )?delayed by|weil|wegen|aufgrund|da(?:durch)? dass|"
                      r"blockiert (?:durch|von)|verzögert (?:durch|von)|verursacht (?:durch|von)|"
-                     r"(?:wird|ist|wurde) durch)\b", re.I)
+                     rf"(?:wird|ist|wurde) durch|{_DEPENDENCY})\b", re.I)
 # Cause first: "<cause> blocks / is blocking / leads to <effect>".
 _CAUSE_FIRST = re.compile(r"\b(which is why|therefore|leading to|led to|results? in|resulted in|so that|"
                           r"is blocking|blocking|blocks|is holding up|holds up|is delaying|delays|prevents|preventing|"
                           r"führt zu|führte zu|deshalb|daher|blockiert (?:den|die|das)|verzögert (?:den|die|das)|"
                           r"verhindert)\b", re.I)
 _CAUSAL_IN_SOURCE = re.compile(r"\b(because|due to|caused by|root cause|as a result|owing to|blocked by|"
-                               r"required (?:before|for)|requires|weil|wegen|aufgrund|ursache)\b", re.I)
+                               r"required (?:before|for)|requires|weil|wegen|aufgrund|ursache|"
+                               rf"{_DEPENDENCY})\b", re.I)
 
 # Claim wording -> canonical statuses that may appear in evidence.
 _STATUS_TERMS: dict[str, set[str]] = {
@@ -83,7 +91,7 @@ _STATUS_TERMS: dict[str, set[str]] = {
     "pending": {"submitted", "proposed"}, "awaiting": {"submitted", "proposed"},
     "submitted": {"submitted"}, "proposed": {"proposed"},
     "approved": {"approved"}, "rejected": {"rejected"},
-    "cancelled": {"cancelled"}, "canceled": {"cancelled"}, "archived": {"archived"},
+    "cancelled": {"cancelled"}, "canceled": {"cancelled"}, "archived": {"archived"}, "revoked": {"revoked"},
     # German
     "blockiert": {"blocked"}, "abgeschlossen": {"done"}, "erledigt": {"done"}, "in bearbeitung": {"in_progress"},
     "aktiv": {"active"}, "geplant": {"planned"}, "offen": {"submitted", "proposed", "todo"},
@@ -144,12 +152,13 @@ def _number_values(token: str) -> set[float]:
 
 
 def numbers_in(text: str) -> list[set[float]]:
+    """The numeric values in each number of ``text`` (evidence references like E1 are ignored)."""
     return [_number_values(t) for t in _NUMBER.findall(_EVIDENCE_REF.sub(" ", text))]
 
 
 def _canonical_statuses(text: str) -> set[str]:
     found: set[str] = set()
-    for term in _STATUS_RE.findall(text.replace("_", " ")):
+    for term in _STATUS_RE.findall(_DEPENDENCY_RE.sub(" ", text).replace("_", " ")):
         found |= _STATUS_TERMS[term.lower()]
     return found
 
@@ -161,6 +170,24 @@ def _identifiers(text: str) -> list[str]:
 
 def _lines_about(content: str, ident: str) -> list[str]:
     return [line for line in content.splitlines() if ident.lower() in line.lower()]
+
+
+_EDGE_LINE = re.compile(r"^(?P<s>.+?) \[[a-z_]+(?:, status=(?P<ss>[a-z_]+))?\] -[a-z_]+-> "
+                        r"(?P<d>.+?) \[[a-z_]+(?:, status=(?P<ds>[a-z_]+))?\]")
+
+
+def _line_statuses(line: str, claim: str) -> set[str]:
+    """The statuses a line gives the record the claim is about. An edge line of relationship evidence names two
+    records, each with its own status; only the status of a record the claim names counts (2026-11-04: "the retest
+    is done" was verified because the other task on the retest's edge was done). A claim naming neither, or both,
+    is checked against the whole line, as before."""
+    m = _EDGE_LINE.match(line)
+    if not m:
+        return _canonical_statuses(line)
+    named = [status for label, status in ((m["s"], m["ss"]), (m["d"], m["ds"])) if _mentions(claim, label)]
+    if len(named) != 1:
+        return _canonical_statuses(line)
+    return _canonical_statuses(named[0] or "")
 
 
 def _content_words(text: str) -> set[str]:
@@ -343,8 +370,11 @@ def _check_facts_with(claim: str, cited: list[str], evidence: dict[str, Evidence
         checkable = True
         if _negated(claim):
             return False, "negated_status_not_verifiable", True
+        # On relationship evidence, only the edges of the record the claim names (2026-11-04).
+        status_scope = [line for line in scope if not (m := _EDGE_LINE.match(line))
+                        or _mentions(claim, m["s"]) or _mentions(claim, m["d"])] or scope
         for term in _STATUS_RE.findall(claim.replace("_", " ")):
-            if not any(_STATUS_TERMS[term.lower()] & _canonical_statuses(line) for line in scope):
+            if not any(_STATUS_TERMS[term.lower()] & _line_statuses(line, claim) for line in status_scope):
                 return False, "status_contradicts_or_missing", True
     elif checkable and _negated(claim):
         return False, "negated_fact_not_verifiable", True
@@ -583,6 +613,8 @@ def _causal_chain(effect: str, cause: str, cited: list[str], evidence: dict[str,
 
 
 def verify_claims(claims: list[tuple[str, list[str]]], evidence: dict[str, EvidenceItem]) -> list[VerifiedClaim]:
+    """Check each claim against the evidence it cites: verified when the evidence states it, cited when it only
+    relates, conflicting or unsupported otherwise."""
     results = []
     for claim_text, cited in claims:
         cited = list(dict.fromkeys(cited))[:8]
@@ -665,6 +697,7 @@ def verify_claims(claims: list[tuple[str, list[str]]], evidence: dict[str, Evide
 
 
 def reply_status(claims: list[VerifiedClaim], evidence_count: int) -> ReplyStatus:
+    """Overall answer status from its claims: verified, partially verified or insufficient evidence."""
     backed = sum(c.status in ("verified", "cited") for c in claims)
     if evidence_count == 0 or backed == 0:
         return "insufficient_evidence"
