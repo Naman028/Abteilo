@@ -85,15 +85,59 @@ cookies, so no consent banner is required.
 | AI usage metadata | Kept; user link removed after the chat retention window | Retention worker pseudonymises |
 | Business records and documents | Kept (legal retention duties) | Never by the application; archive only |
 | Audit events | Kept (accountability) | Never by the application |
-| Sessions | 12 hours | Expire; revoked on logout or account disablement |
-| Login throttle records | 15 minutes | Pruned automatically |
+| Sessions | 12 hours absolute, 60 minutes idle | Expire; revoked on logout or account disablement |
+| Login throttle records (email hash, client address hash) | 15 minutes | Pruned automatically |
+| Two-step sign-in (authenticator secret, hashed recovery codes) | While the person uses it | The person turns it off, or an administrator resets it (audited) |
+| Two-step sign-in challenges | 5 minutes | Expire; used once |
 | Graph-read log (who read which graph resource: actor, resource reference, depth, outcome, node count; no labels or content) | 90 days (development default; a real deployment needs its own retention decision and, with a works council, agreement) | Retention worker. The database refuses earlier deletion, and refuses any deletion outside the retention job. |
 
 ## Backups
 
-Development can drill with `pg_dump` / `pg_restore`. Production needs
-automated encrypted backups, retention, point-in-time recovery where available,
-monitoring and scheduled restore tests. A backup counts only after a
-successful restore. Note that deleted chats remain in backups until those
-backups expire; set backup retention accordingly and document it in the
-records of processing activities (Art. 30).
+`scripts/backup.sh` makes encrypted backups and proves them:
+
+- `backup.sh create`: `pg_dump` (custom format) piped through GnuPG, AES-256 with a passphrase file;
+  writes `<name>.dump.gpg`, a manifest (schema revision and the exact row count of every `core` and
+  `conv` table) and a SHA-256 checksum file. Nothing unencrypted is written to disk.
+- `backup.sh verify <file>`: checks the checksum, restores into a scratch database, compares it with
+  the manifest, and drops the scratch database. The live database is never touched.
+
+It connects through the standard libpq variables as a role that bypasses Row-Level Security (superuser
+or `BYPASSRLS`): every tenant table forces RLS, so any other role would dump no tenant rows, and the
+script refuses to run with one. The passphrase file lives outside the repository and away from the
+backups; a lost passphrase means lost backups.
+
+- `backup.sh daily`: creates a backup unless one is less than 20 hours old, keeps the newest 14
+  (`ABTEILO_BACKUP_KEEP`), and restore-verifies the newest once a week. `scripts/dev.ps1` runs it on every
+  start, before migrations, so a development machine has at most a day of unprotected changes without a
+  scheduled task. Production uses the database platform's automated backups instead.
+
+**Owner control (Company settings > Data & retention > Backups):** automatic (one a day) or manual, a
+"Back up now" button, and the list of backups with their restore checks. The application only records these
+choices: its database role cannot read everything, so it never runs a backup itself and cannot write a backup
+record. The backup runner (`backup.sh watch`, started by `scripts/dev.ps1`, a role that bypasses RLS) acts on them
+every 30 seconds and records each backup. Backups cover the whole installation: daily ones run while any company
+is on automatic, and a backup before a schema migration is always taken. The console warns when no runner has
+been seen for two minutes.
+
+Restoring over a live database is a manual, deliberate step (stop the API and worker, `dropdb`,
+`createdb`, decrypt, `pg_restore`, start again) and is not scripted.
+
+A backup counts only after `verify` succeeds. The manifest is taken just before the dump, so writes
+during a backup show up as manifest differences; take backups while the system is quiet, or treat a
+difference on busy tables as expected and inspect it.
+
+Production needs more than this script: automated schedules, retention, off-site encrypted storage,
+point-in-time recovery where the platform offers it (managed PostgreSQL), monitoring and scheduled
+restore tests. Deleted chats remain in backups until those backups expire; set backup retention
+accordingly and document it in the records of processing activities (Art. 30).
+
+## Encryption
+
+| Layer | Status |
+|---|---|
+| Browser to API | HTTPS at the reverse proxy or load balancer; session cookie is `Secure` in production |
+| API to PostgreSQL | Add `sslmode=verify-full` to `ABTEILO_DATABASE_URL` whenever the database is not on the same host or private Docker network (managed PostgreSQL always) |
+| Database at rest | Provided by the platform: encrypted disks or managed PostgreSQL storage encryption. Abteilo itself stores records and document text unencrypted inside PostgreSQL |
+| Backups | AES-256 (GnuPG) via `scripts/backup.sh` |
+| Passwords, session tokens | Argon2 hashes; SHA-256 hashes of session tokens |
+| Field-level encryption | Not implemented. Open decision: which fields (salaries, confidential documents), where keys live (a key manager), and the cost (no search or vector index over encrypted text) |

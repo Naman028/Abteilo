@@ -13,6 +13,11 @@ models by default.
 - **Four working departments.** Engineering projects and tasks. Finance budgets and
   purchase approvals with budget limits. HR leave requests with balance checks. IT
   role changes that need a second person to approve.
+- **Purchase-review workflows.** The owner sets up who signs a purchase: a finance stage
+  for every request, plus optional sign-offs by the department lead or the owner from an
+  amount upwards. Workflows are versioned; a request keeps the version it was submitted
+  under. One person signs at most one stage, and the budget is checked at the final
+  approval. Every run and signature is kept, and the owner can see the full run history.
 - **An assistant in every workspace.** It answers only from data the user is allowed
   to see. Each claim and the summary must cite evidence. Numbers, project codes and
   statuses are checked against that evidence, so a claim like "A17 is complete" fails
@@ -158,9 +163,12 @@ switched at the bottom of the left menu.
    so it is never retrieved, and any invented figures are marked unverified.
 3. Have Jonas submit a purchase request, then approve it as Sara. Try approving
    more than the budget allows.
-4. As the owner, add a "Quality" department, add a person to it, register a new
+4. As the owner, open **Workflows**, add a "Lead sign-off" stage from 2,000 EUR and
+   publish it. Submit a 3,000 EUR purchase as Jonas, approve it as Sara, then sign it as
+   Lena; the run appears under **Run history**.
+5. As the owner, add a "Quality" department, add a person to it, register a new
    Ollama model and route the department's heavy work to it.
-5. Set chat retention to 30 days under Settings. Then look at the AI usage tab,
+6. Set chat retention to 30 days under Settings. Then look at the AI usage tab,
    which reports per department and never per person.
 
 ## Documentation
@@ -199,3 +207,76 @@ git archive --format=zip -o abteilo.zip HEAD
 ## License
 
 MIT
+
+## End-to-end architecture guide
+
+### Components and trust boundaries
+
+```mermaid
+flowchart LR
+    User[Employee or company owner] --> Web[React and TypeScript]
+    Web --> API[FastAPI: session and department checks]
+    API --> Modules[Engineering / Finance / HR / IT modules]
+    API --> Assistant[Assistant orchestrator]
+    Modules --> DB[(PostgreSQL with RLS)]
+    Assistant --> Tools[Permission-checked tools]
+    Tools --> DB
+    Tools --> Search[Keyword and vector retrieval]
+    Search --> DB
+    Assistant --> Gate[Evidence sufficiency and claim verification]
+    Assistant --> Models[Department model gateway]
+    Models --> Ollama[Local Ollama]
+    Models -. owner opt-in .-> Hosted[Hosted providers]
+    Gate --> Reply[Cited response or insufficient-evidence outcome]
+    Reply --> Web
+```
+
+### Assistant request lifecycle
+
+```mermaid
+sequenceDiagram
+    actor Employee
+    participant Web as Web workspace
+    participant API as FastAPI
+    participant Tools as Authorized tools
+    participant DB as PostgreSQL RLS
+    participant Model as Configured model
+    Employee->>Web: Ask a department question
+    Web->>API: Send request with session
+    API->>API: Resolve principal and permitted workspace
+    API->>Model: Request bounded plan using permitted tools
+    Model-->>API: Proposed calls and information needs
+    API->>Tools: Validate arguments and recheck permissions
+    Tools->>DB: Read permitted evidence
+    DB-->>API: Scoped evidence through tools
+    API->>API: Check evidence sufficiency
+    alt Evidence sufficient
+        API->>Model: Generate answer from evidence
+        Model-->>API: Claims and evidence references
+        API->>API: Verify claims and derive outcome
+        API-->>Web: Answer with evidence and claim status
+    else Evidence insufficient
+        API-->>Web: Insufficient-evidence outcome
+    end
+```
+
+### Walkthrough and operational handoff
+
+1. Follow Quick start or Local development above; migrate before seeding the fictional company.
+2. Sign in as the owner, inspect departments and people, and confirm model routing before inviting users.
+3. Sign in as an employee and create a project/task or another department record using that role's module.
+4. Ask about the new record and inspect the evidence chips. Ask for an inaccessible HR document to exercise the permission boundary.
+5. Request a report and inspect its citations and omitted unsupported statements.
+6. Exercise a purchase or role-change approval with separate authorized accounts; inspect the audit trail.
+7. Configure retention and export policies. Back up the database and deployment configuration, and test restoration without relying on demo seed data.
+
+Source map: [API entrypoint](backend/abteilo/main.py), [orchestrator](backend/abteilo/ai/orchestrator.py), [authorization](backend/abteilo/authz.py), [database boundary](backend/abteilo/db.py), [department modules](backend/abteilo/modules/), [architecture](docs/ARCHITECTURE.md).
+
+| Symptom | Check |
+| --- | --- |
+| API not ready | Database connectivity, migration revision, runtime role, and `/readyz` |
+| No grounded answer | Evidence sufficiency, document permissions, and configured model availability |
+| Sign-in fails | Demo password configuration, account state, lockout, and documented reset procedure |
+| Vector search unavailable | Ollama embedding model; keyword retrieval remains the degraded path |
+
+Use the existing backend, frontend, and container gates above. Real PostgreSQL tests are essential: a mock database cannot verify RLS. Retrieval scores in this README are historical measurements on the included corpus, not a guarantee for company documents.

@@ -143,11 +143,17 @@ answer used and every document source.
 
 ## Production checklist
 
+Step by step, with the production compose file, HTTPS proxy and backup service: [DEPLOYMENT.md](DEPLOYMENT.md).
+
 - HTTPS in front of the API (reverse proxy or platform load balancer); keep
-  `ABTEILO_COOKIE_SECURE=true`.
+  `ABTEILO_COOKIE_SECURE=true`. Set `ABTEILO_FORWARDED_ALLOW_IPS` to the proxy's
+  address so sign-in throttling sees real client addresses, not the proxy's.
 - Managed PostgreSQL preferred; run `alembic upgrade head` as the owner role on
   deploy, the app as the runtime role.
 - `/healthz` (liveness) and `/readyz` (database reachable) for orchestration.
+- Set `ABTEILO_METRICS_TOKEN` and point a monitoring service at `/metrics` (Bearer token): request counts by status,
+  model calls by provider and outcome, and the age of the worker heartbeat, the backup runner and the last good
+  backup. Alert when any age grows. The owner console shows the same as plain-language "System health".
 - Secrets from the platform's secret manager, never from files in the image.
 - Structured JSON access logs (no bodies, no query strings) to your log
   pipeline; alert on 5xx rate and model error rate.
