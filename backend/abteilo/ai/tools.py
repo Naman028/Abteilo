@@ -176,7 +176,7 @@ def _budget_summary(ctx: ToolContext, args: PeriodArgs) -> list[Evidence]:
     budgets = finance.budget_summary(ctx.conn, ctx.principal, ctx.department_id, args.period)
     lines = [f"{b.department_name} | {b.period} | budget={_money(b.budget_cents)} | approved={_money(b.approved_cents)}"
              f" | pending={_money(b.pending_cents)} | remaining={_money(b.remaining_cents)}" for b in budgets]
-    return [Evidence("record", "Budget summary", "budget_summary", None, "\n".join(lines) or "No budgets recorded.",
+    return [Evidence("record", "Budget summary", "budget_summary", None, "\n".join(lines) or (f"No budgets recorded for {args.period}." if args.period else "No budgets recorded."),
                      complete=len(budgets) < 200)]
 
 

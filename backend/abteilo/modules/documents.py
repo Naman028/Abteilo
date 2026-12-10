@@ -256,16 +256,18 @@ mein meine mit muss müssen oder pro sie sind und unser von wann warum was welch
 
 
 def _keyword_candidates(conn: Connection, p: Principal, query: str, department_id: UUID | None,
-                        require_all_terms: bool = False) -> list[dict]:
+                        require_all_terms: bool = False, not_indexed_only: bool = False) -> list[dict]:
     """OR-matching maximises recall (keyword-only search, fallback). Inside hybrid search the keyword
-    list is a precision signal: every meaningful term must match (AND), and semantics come from vectors."""
+    list is a precision signal: every meaningful term must match (AND), and semantics come from vectors.
+    ``not_indexed_only`` limits the search to versions the worker has not embedded yet."""
     terms = [t for t in re.findall(r"\w{2,}", query.lower()) if t not in _STOPWORDS][:12]
     if not terms:
         return []
     clause, params = _visibility(p)
+    pending = " AND v.index_status <> 'indexed'" if not_indexed_only else ""
     return [dict(r) for r in conn.execute(
         text(f"{_HIT_SELECT}{_HIT_FROM}, websearch_to_tsquery('simple', :q) q"
-             f" WHERE (c.tsv || to_tsvector('simple', d.title)) @@ q AND {clause}{_DEPT_FILTER}"
+             f" WHERE (c.tsv || to_tsvector('simple', d.title)) @@ q AND {clause}{_DEPT_FILTER}{pending}"
              " ORDER BY ts_rank(c.tsv || to_tsvector('simple', d.title), q) DESC, c.id LIMIT :n"),
         {"q": " ".join(terms) if require_all_terms else " or ".join(terms), "dept": department_id, "n": CANDIDATES, **params},
     ).mappings()]
@@ -333,6 +335,11 @@ def hybrid_search(conn: Connection, p: Principal, query: str, department_id: UUI
         keyword = _keyword_candidates(conn, p, query, department_id)                       # recall-oriented
     elif mode == "hybrid":
         keyword = _keyword_candidates(conn, p, query, department_id, require_all_terms=True)  # precision signal
+        # A version the worker has not embedded yet has no vector to be found by meaning: until it has,
+        # it competes on any query term, so a document uploaded a moment ago is not invisible.
+        seen = {r["chunk_id"] for r in keyword}
+        keyword += [r for r in _keyword_candidates(conn, p, query, department_id, not_indexed_only=True)
+                    if r["chunk_id"] not in seen]
     effective = "keyword" if mode == "keyword" or (degraded and mode == "hybrid") else mode
     return SearchResult(hits=fuse(keyword, vector, limit), mode=effective, degraded=degraded,
                         embedding_model=embedder.model if embedder and not degraded else None)

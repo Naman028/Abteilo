@@ -17,7 +17,7 @@ import re
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
@@ -196,7 +196,7 @@ def _describe_arg(name: str, spec: dict) -> str:
     return f"{name}: {kind}" + (", optional" if "anyOf" in spec or "default" in spec else "")
 
 
-def _plan_prompt(ws: Workspace, tool_names: list[str]) -> str:
+def _plan_prompt(ws: Workspace, tool_names: list[str], today: date) -> str:
     lines = []
     for name in tool_names:
         tool = TOOLS[name]
@@ -205,10 +205,14 @@ def _plan_prompt(ws: Workspace, tool_names: list[str]) -> str:
         lines.append(f"- {name} ({args}): {tool.description}")
     return (
         f"You plan data lookups for the {ws.name} workspace of a company assistant. Focus: {ws.focus}.\n"
+        # Without the date a model fills relative periods ("this quarter") from its training data.
+        f"Today is {today.isoformat()}; the current period is {today.year}-Q{(today.month - 1) // 3 + 1}. Resolve "
+        "relative dates and periods such as 'this quarter' or 'this year' from today.\n"
         f"First list up to {sufficiency.MAX_NEEDS} needs: the facts the answer must establish. Each need has a type "
         "(current_state: a status now; quantity: a changing amount or count from live records, such as a budget, a "
         "balance or pending items; relationship: how two records are connected; causal: why something is the case; "
-        "policy: what a document or rule says, including fixed documented figures such as a leave entitlement; "
+        "policy: what a document or rule says, including fixed documented figures such as a leave entitlement, or "
+        "a limit, threshold or value stated in a specification; a question 'according to' a document is policy; "
         "open: anything else) and a short "
         "subject naming the record or topic, such as a project code.\n"
         f"Then choose at most {MAX_TOOL_CALLS} tool calls that fetch those facts. Only use these tools:\n"
@@ -254,13 +258,14 @@ class Prepared:
         return any(c.covered for c in self.precheck)
 
 
-def _plan(p, ws, question, history, task_class, conversation_id, profile, tool_names) -> tuple[list, list[InformationNeed]]:
+def _plan(p, ws, question, history, task_class, conversation_id, profile, tool_names,
+          today: date) -> tuple[list, list[InformationNeed]]:
     call_args = dict(task_class=task_class, department_id=ws.department_id, conversation_id=conversation_id)
     planned: list[tuple[str, BaseModel]] = []
     needs: list[InformationNeed] = []
     if tool_names:
         plan = gateway.complete(p, profile, output_model=Plan, schema=_plan_schema(tool_names),
-                                system=_plan_prompt(ws, tool_names), messages=[*history, ChatMessage("user", question)],
+                                system=_plan_prompt(ws, tool_names, today), messages=[*history, ChatMessage("user", question)],
                                 stage="plan", max_tokens=PLAN_MAX_TOKENS, **call_args)
         needs = plan.needs[:sufficiency.MAX_NEEDS]
         for call in plan.tool_calls[:MAX_TOOL_CALLS]:
@@ -362,7 +367,9 @@ def prepare(p: Principal, ws: Workspace, question: str, history: list[ChatMessag
     tool_names = available_tools(p, ws)
     with transaction(p.company_id, p.user_id) as conn:
         profile = gateway.resolve_profile(conn, ws.department_id, task_class)
-    planned, needs = _plan(p, ws, question, history, task_class, conversation_id, profile, tool_names)
+        today = conn.execute(text("SELECT (now() AT TIME ZONE timezone)::date FROM core.companies"
+                                  " WHERE id = core.current_company_id()")).scalar_one()
+    planned, needs = _plan(p, ws, question, history, task_class, conversation_id, profile, tool_names, today)
     evidence, tools_used, degradations, anchors = _retrieve(p, ws, question, planned, tool_names)
     by_id = {f"E{i + 1}": e for i, e in enumerate(evidence)}
     return Prepared(profile, by_id, needs, sufficiency.precheck(needs, _views(by_id)), tools_used, degradations,

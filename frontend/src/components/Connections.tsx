@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, day, when } from "../api";
 import { useAction, useLoad } from "../hooks";
 import type { GraphCandidate, GraphEdge, GraphKind, GraphNode, Neighbourhood } from "../types";
@@ -21,10 +21,21 @@ const AUTHORITY: Record<GraphEdge["authority"], { label: string; css: string; ti
   reviewed: { label: "reviewed", css: "cited", title: "Stated in a document and accepted by a reviewer" },
 };
 
+const GRAPH_RETRY_MS = 15_000;
+const GRAPH_RETRIES = 8;   // about two minutes, then the panel keeps its "not in the graph yet" note
+
 /** "Connected to": the visible relationships around one record. Hidden records are simply absent. */
 export default function Connections({ kind, refId }: { kind: GraphKind; refId: string }) {
   const [depth, setDepth] = useState(1);
   const hood = useLoad<Neighbourhood>(`/api/graph/${kind}/${refId}/neighbourhood?depth=${depth}`);
+  const [retries, setRetries] = useState(0);
+  // A record created moments ago reaches the graph on the worker's next pass: look again a few times.
+  const { error, reload } = hood;
+  useEffect(() => {
+    if (!error || retries >= GRAPH_RETRIES) return;
+    const t = setTimeout(() => { setRetries((n) => n + 1); reload(); }, GRAPH_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [error, retries, reload]);
   const data = hood.data;
   if (hood.error) return <p className="sub">Not in the relationship graph yet (it updates within a minute).</p>;
   if (!data) return null;

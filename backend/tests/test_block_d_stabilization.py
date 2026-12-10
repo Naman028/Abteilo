@@ -221,8 +221,12 @@ def test_one_record_does_not_establish_a_complete_list_or_count():
 
 def test_policy_causal_and_open_questions_keep_their_own_rules():
     for question in ("Can someone approve their own purchase request?", "Why is the thermal validation retest blocked?",
-                     "How many days of annual leave do full-time employees get?", "When is the summer party?"):
+                     "How many days of annual leave do full-time employees get?", "When is the summer party?",
+                     # 2026-12-10 browser run: a code in a question about a document is not a record to look up
+                     "According to the uploaded rig D77 specification, what is the temperature limit?",
+                     "Was steht laut Spezifikation zu Prüfstand D77?"):
         assert sufficiency.requirement(question) is None, question
+    assert sufficiency.requirement("What is the status of project A17?") is not None   # a record question still is
 
 
 def test_a_request_identified_by_its_only_proposer_answers_the_list_question():

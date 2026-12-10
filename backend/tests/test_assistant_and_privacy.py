@@ -162,6 +162,22 @@ def test_plan_schema_constrains_each_tools_arguments(login):
     assert "one of submitted|approved|rejected|cancelled|revoked|proposed" in scripted.calls[0]["system"]
 
 
+def test_the_plan_knows_today_in_the_company_timezone(login):
+    """Regression (2026-12-10 browser run, real Qwen): asked for the budget left "this quarter", the model planned
+    2023-Q4 from its training data and reported that no budgets exist. The plan prompt now states today's date and
+    period in the company's timezone, and an empty budget lookup names the period it searched."""
+    sara = login("sara.koch@bina.example")
+    fin = department_id(sara, "Finance")
+    with owner_conn() as conn:
+        conn.execute(text("UPDATE core.companies SET timezone = 'Pacific/Kiritimati'"))  # UTC+14: a day ahead of UTC
+        today = conn.execute(text("SELECT (now() AT TIME ZONE 'Pacific/Kiritimati')::date")).scalar_one()
+    plan = {"tool_calls": [{"tool": "finance.budget_summary", "arguments": {"period": "2023-Q4"}}]}
+    body = _ask(sara, fin, "How much budget is left this quarter?", plan, {"summary": "None.", "claims": []}).json()
+    assert f"Today is {today.isoformat()}; the current period is {today.year}-Q{(today.month - 1) // 3 + 1}." \
+        in scripted.calls[0]["system"]
+    assert body["evidence"][0]["content"] == "No budgets recorded for 2023-Q4."
+
+
 def test_external_provider_requires_owner_opt_in(login):
     owner, jonas = login("owner@bina.example"), login("jonas.becker@bina.example")
     eng = department_id(owner, "Engineering")

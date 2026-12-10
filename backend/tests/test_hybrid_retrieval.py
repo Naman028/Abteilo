@@ -119,6 +119,20 @@ def test_only_the_current_version_is_searchable_and_versions_are_immutable(login
             conn.execute(text("UPDATE core.document_chunks SET content = 'tampered'"))
 
 
+def test_a_document_waiting_for_its_embedding_is_found_without_widening_access(login, fake_embedder):
+    lena, mila, jonas = (login(f"{n}@bina.example") for n in ("lena.weber", "mila.hoffmann", "jonas.becker"))
+    eng, hr = department_id(lena, "Engineering"), department_id(mila, "Human Resources")
+    lena.post(f"/api/departments/{eng}/documents", data={"title": "Rig Q7 sheet", "classification": "department"},
+              files={"file": ("q.md", b"The coolant loop of rig Q7 stays below 45 degrees.", "text/markdown")})
+    mila.post(f"/api/departments/{hr}/documents", data={"title": "Bonus pool", "classification": "confidential"},
+              files={"file": ("b.md", b"The coolant bonus for rig Q7 is confidential.", "text/markdown")})
+    # A question's wording rarely matches every term; before the worker embeds the version, any term finds it.
+    hits = _search(lena, "what is the temperature limit of the coolant loop on rig Q7")["hits"]
+    assert hits[0]["document_title"] == "Rig Q7 sheet"
+    # Access is unchanged while waiting: the confidential HR document stays out of the engineer's results.
+    assert all(h["document_title"] != "Bonus pool" for h in _search(jonas, "coolant bonus rig Q7")["hits"])
+
+
 def test_revocation_takes_effect_without_reindexing(login, fake_embedder):
     mila, owner = login("mila.hoffmann@bina.example"), login("owner@bina.example")
     assert _search(mila, "compensation ranges")["hits"][0]["document_title"] == "Salary Bands 2026"

@@ -195,7 +195,10 @@ _NOT_A_RECORD_FACT = re.compile(
     r"\b(how do i|how can i|how to|can(?!\s+you\b)|may|must|should|allowed|entitle\w*|polic(?:y|ies)|rules?|process|"
     r"procedure|employees?|staff|everyone|who approves|who decides|darf|dürfen|kann|muss|soll|richtlinie\w*|"
     r"anspruch|mitarbeit\w*|beschäftigte\w*|wer genehmigt|wer entscheidet|bekommen|why|because|cause[sd]?|"
-    r"reason|due to|warum|weshalb|weil|wegen|grund|ursache)\b", re.I)
+    r"reason|due to|warum|weshalb|weil|wegen|grund|ursache|"
+    # what a document says: "according to the rig D77 specification" names a code but asks about a document
+    r"according to|specifications?|documents?|manuals?|handbooks?|laut|gemäß|spezifikation\w*|dokument\w*|"
+    r"handbuch\w*)\b", re.I)
 _COLLECTION = re.compile(r"\b(which|what|list|all|any|welche\w*|alle\w*)\b", re.I)
 # "was" alone is also German for "what": as English past tense only after an English word ("what was", "it was").
 _PAST = re.compile(r"\b((?:what|which|who|how|when|it|that|this|status)\s+was|were|did|last (?:week|month|quarter|"
