@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up your account | Abteilo</title>
+  <link rel="icon" href="brand/mark.svg">
+  <link rel="stylesheet" href="styles.css?v=1214f">
+  <link rel="stylesheet" href="extra.css?v=1214f">
+  <script>/* A page transition the browser skips is not an error. Registered early, before the page is shown. */
+    for (const t of ["pageswap", "pagereveal"]) addEventListener(t, (e) => { const v = e.viewTransition; if (v) for (const p of [v.ready, v.finished, v.updateCallbackDone]) p?.catch(() => {}); });
+    addEventListener("unhandledrejection", (e) => { if (e.reason?.name === "InvalidStateError" && /Transition/.test(e.reason.message)) e.preventDefault(); });</script>
+  <link rel="stylesheet" href="setup.css?v=1214f">
+</head>
+<body>
+  <main class="setup" data-live>
+    <header class="setup-top">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="mark" viewBox="0 0 64 64"><path class="leg left" d="M13 53 32 11"/><path class="leg right" d="M32 11 51 53"/><circle class="core" cx="32" cy="48" r="6"/></svg></span>Abteilo</div>
+      <span class="sub setup-who"></span>
+    </header>
+    <ol class="steps-bar" aria-label="Steps">
+      <li data-step="1"><i>1</i>Your password</li>
+      <li data-step="2"><i>2</i>Two-step verification</li>
+      <li data-step="3"><i>3</i>Recovery codes</li>
+    </ol>
+    <section class="setup-card"></section>
+  </main>
+  <script src="qr.js?v=1214f"></script>
+  <script src="setup.js?v=1214f"></script>
+  <script src="nav.js?v=1214f"></script>
+</body>
+</html>

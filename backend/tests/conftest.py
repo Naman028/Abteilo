@@ -30,7 +30,9 @@ OWNER_URL = _env("ABTEILO_TEST_MIGRATION_DATABASE_URL")
 os.environ.update(ABTEILO_ENVIRONMENT="test", ABTEILO_DATABASE_URL=RUNTIME_URL, ABTEILO_COOKIE_SECURE="false",
                   ABTEILO_DEMO_PASSWORD="test-password-123",
                   # Tests never call a real embedding model; RAG tests install a deterministic one.
-                  ABTEILO_EMBEDDING_MODEL="")
+                  ABTEILO_EMBEDDING_MODEL="",
+                  # A fixed test-only key (32 bytes of 0x01) that encrypts the fake API keys tests save.
+                  ABTEILO_SECRETS_KEY="AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 PASSWORD = "test-password-123"
 
 from alembic import command  # noqa: E402

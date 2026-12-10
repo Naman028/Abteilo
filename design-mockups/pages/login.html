@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | Abteilo</title>
+  <link rel="icon" href="brand/mark.svg">
+  <link rel="stylesheet" href="styles.css?v=1214f">
+  <link rel="stylesheet" href="extra.css?v=1214f">
+  <script>/* A page transition the browser skips is not an error. Registered early, before the page is shown. */
+    for (const t of ["pageswap", "pagereveal"]) addEventListener(t, (e) => { const v = e.viewTransition; if (v) for (const p of [v.ready, v.finished, v.updateCallbackDone]) p?.catch(() => {}); });
+    addEventListener("unhandledrejection", (e) => { if (e.reason?.name === "InvalidStateError" && /Transition/.test(e.reason.message)) e.preventDefault(); });</script>
+  <link rel="stylesheet" href="signin.css?v=1214f">
+</head>
+<body>
+  <main class="gate">
+    <section class="stage" aria-hidden="true">
+      <div class="type base"></div>
+      <div class="type lit"></div>
+      <div class="hero">
+        <svg class="key" viewBox="0 0 64 64">
+          <defs>
+            <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" style="stop-color: var(--accent)"/>
+              <stop offset="1" style="stop-color: var(--accent); stop-opacity: .55"/>
+            </linearGradient>
+          </defs>
+          <path class="track" d="M13 53 32 11"/><path class="track" d="M32 11 51 53"/>
+          <path class="fill left" pathLength="100" d="M13 53 32 11"/>
+          <path class="fill right" pathLength="100" d="M32 11 51 53"/>
+          <circle class="point" cx="32" cy="48" r="6"/>
+        </svg>
+      </div>
+      <div class="grain"></div>
+    </section>
+
+    <section class="entry">
+      <form data-live novalidate>
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="mark" viewBox="0 0 64 64"><path class="leg left" d="M13 53 32 11"/><path class="leg right" d="M32 11 51 53"/><circle class="core" cx="32" cy="48" r="6"/></svg></span>Abteilo</div>
+        <h1>Sign in</h1>
+        <label class="float"><input name="email" autocomplete="username" type="email" placeholder=" " required aria-describedby="sign-error"><span>Work email</span></label>
+        <label class="float"><input name="password" autocomplete="current-password" type="password" placeholder=" " required aria-describedby="caps sign-error"><span>Password</span>
+          <button type="button" data-show aria-pressed="false" aria-label="Hold to show password" title="Hold to show password"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+        </label>
+        <p class="hint" id="caps" hidden>Caps Lock is on</p>
+        <p class="error" id="sign-error" role="alert" hidden></p>
+        <button class="primary go"><span>Sign in</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        <p class="sub fine first">First time here? Sign in with your work email and the temporary password your administrator gave you. You will then set your own password and two-step verification.</p>
+        <p class="sub fine">Forgot your password? Ask your company owner or an administrator to set a new one for you.</p>
+        <p class="sub fine">Only a strictly necessary session cookie is used. No tracking.</p>
+      </form>
+    </section>
+  </main>
+  <div class="veil" aria-hidden="true"></div>
+  <script src="signin.js?v=1214f"></script>
+  <script src="scroller.js?v=1214f"></script>
+  <script src="nav.js?v=1214f"></script>
+</body>
+</html>

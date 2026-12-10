@@ -1,0 +1,37 @@
+/* Design tokens. These map 1:1 onto the variable names already in frontend/src/styles.css. */
+:root {
+  --bg: #f7f8fa;
+  --sidebar: #eef0f4;
+  --surface: #ffffff;
+  --surface-2: #f1f3f7;
+  --surface-3: #e6e9f0;
+  --border: #dfe3ea;
+  --border-strong: #c6ccd8;
+  --text: #171c2c;
+  --muted: #586074;
+  --accent: #3f43ad;
+  --accent-strong: #31348c;
+  --accent-soft: #e9eafa;
+  --on-accent: #ffffff;
+  --ok: #17694a;  --ok-soft: #e2f2ea;
+  --warn: #805408; --warn-soft: #fcefd2;
+  --bad: #a8333f;  --bad-soft: #fbe7e9;
+  /* Radius follows size: controls tight, floating things softer. */
+  --r-control: 6px;
+  --r-panel: 8px;
+  --r-float: 12px;
+  --lift: 0 8px 32px rgb(18 24 48 / .14);
+  --fast: 120ms cubic-bezier(.2, 0, 0, 1);
+  --move: 220ms cubic-bezier(.2, 0, 0, 1);
+  --font: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, -apple-system, Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #13161f; --sidebar: #171b26; --surface: #1b1f2c; --surface-2: #232838; --surface-3: #2d3345;
+  --border: #2c3243; --border-strong: #414960; --text: #e9ebf3; --muted: #a2aac0;
+  --accent: #aeaafc; --accent-strong: #c8c5ff; --accent-soft: #2c2b4b; --on-accent: #17162b;
+  --ok: #86cfab; --ok-soft: #1b372c; --warn: #eec677; --warn-soft: #38301d; --bad: #f09da7; --bad-soft: #3d252d;
+  --lift: 0 8px 32px rgb(0 0 0 / .5);
+  color-scheme: dark;
+}

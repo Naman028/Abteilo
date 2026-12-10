@@ -1,0 +1,1136 @@
+[
+  {
+    "role": "anon",
+    "name": "login page loads",
+    "loadedMs": 289,
+    "ok": true,
+    "ms": 289,
+    "detail": "heading: Connected work.A calmer interface.",
+    "file": "001-anon-login_page_loads.png"
+  },
+  {
+    "role": "anon",
+    "name": "wrong password is rejected",
+    "loadedMs": 329,
+    "ok": true,
+    "ms": 329,
+    "detail": "error: Email or password is incorrect.",
+    "file": "002-anon-wrong_password_is_rejected.png"
+  },
+  {
+    "role": "owner",
+    "name": "sign in",
+    "loadedMs": 1046,
+    "ok": true,
+    "ms": 1046,
+    "detail": "",
+    "file": "003-owner-sign_in.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /",
+    "loadedMs": 102,
+    "ok": true,
+    "ms": 58,
+    "detail": "heading: A little clarity for your day.",
+    "file": "004-owner-open_.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /work",
+    "loadedMs": 104,
+    "ok": true,
+    "ms": 78,
+    "detail": "heading: Work Hub",
+    "file": "005-owner-open_work.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /requests",
+    "loadedMs": 120,
+    "ok": true,
+    "ms": 69,
+    "detail": "heading: My requests",
+    "file": "006-owner-open_requests.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /approvals",
+    "loadedMs": 97,
+    "ok": true,
+    "ms": 73,
+    "detail": "heading: Approvals",
+    "file": "007-owner-open_approvals.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /assistant",
+    "loadedMs": 119,
+    "ok": true,
+    "ms": 89,
+    "detail": "heading: Assistant",
+    "file": "008-owner-open_assistant.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /knowledge",
+    "loadedMs": 81,
+    "ok": true,
+    "ms": 57,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "009-owner-open_knowledge.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /workflows",
+    "loadedMs": 102,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Workflows",
+    "file": "010-owner-open_workflows.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /reports",
+    "loadedMs": 91,
+    "ok": true,
+    "ms": 59,
+    "detail": "heading: Reports",
+    "file": "011-owner-open_reports.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /departments",
+    "loadedMs": 103,
+    "ok": true,
+    "ms": 70,
+    "detail": "heading: Departments",
+    "file": "012-owner-open_departments.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /notifications",
+    "loadedMs": 86,
+    "ok": true,
+    "ms": 64,
+    "detail": "heading: Notifications",
+    "file": "013-owner-open_notifications.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /privacy",
+    "loadedMs": 102,
+    "ok": true,
+    "ms": 62,
+    "detail": "heading: Account & privacy",
+    "file": "014-owner-open_privacy.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /memory",
+    "loadedMs": 81,
+    "ok": true,
+    "ms": 57,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "015-owner-open_memory.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /messages",
+    "loadedMs": 78,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Messages Planned",
+    "file": "016-owner-open_messages.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /studio",
+    "loadedMs": 66,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Document studio Planned",
+    "file": "017-owner-open_studio.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /owner/overview",
+    "loadedMs": 719,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Company overview",
+    "file": "018-owner-open_owner_overview.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /owner/people",
+    "loadedMs": 93,
+    "ok": true,
+    "ms": 64,
+    "detail": "heading: People & roles",
+    "file": "019-owner-open_owner_people.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /owner/models",
+    "loadedMs": 542,
+    "ok": true,
+    "ms": 66,
+    "detail": "heading: AI models",
+    "file": "020-owner-open_owner_models.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /owner/audit",
+    "loadedMs": 89,
+    "ok": true,
+    "ms": 54,
+    "detail": "heading: Audit log",
+    "file": "021-owner-open_owner_audit.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /owner/settings",
+    "loadedMs": 78,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Company settings",
+    "file": "022-owner-open_owner_settings.png"
+  },
+  {
+    "role": "owner",
+    "name": "open /integrations",
+    "loadedMs": 71,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Integrations Planned",
+    "file": "023-owner-open_integrations.png"
+  },
+  {
+    "role": "owner",
+    "name": "sign out",
+    "loadedMs": 109,
+    "ok": true,
+    "ms": 109,
+    "detail": "",
+    "file": "024-owner-sign_out.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "sign in",
+    "loadedMs": 879,
+    "ok": true,
+    "ms": 879,
+    "detail": "",
+    "file": "025-eng-lead-sign_in.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /",
+    "loadedMs": 103,
+    "ok": true,
+    "ms": 48,
+    "detail": "heading: A little clarity for your day.",
+    "file": "026-eng-lead-open_.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /work",
+    "loadedMs": 85,
+    "ok": true,
+    "ms": 58,
+    "detail": "heading: Work Hub",
+    "file": "027-eng-lead-open_work.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /requests",
+    "loadedMs": 89,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: My requests",
+    "file": "028-eng-lead-open_requests.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /approvals",
+    "loadedMs": 83,
+    "ok": true,
+    "ms": 63,
+    "detail": "heading: Approvals",
+    "file": "029-eng-lead-open_approvals.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /assistant",
+    "loadedMs": 110,
+    "ok": true,
+    "ms": 81,
+    "detail": "heading: Assistant",
+    "file": "030-eng-lead-open_assistant.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /knowledge",
+    "loadedMs": 106,
+    "ok": true,
+    "ms": 60,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "031-eng-lead-open_knowledge.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /workflows",
+    "loadedMs": 104,
+    "ok": true,
+    "ms": 61,
+    "detail": "heading: Workflows",
+    "file": "032-eng-lead-open_workflows.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /reports",
+    "loadedMs": 74,
+    "ok": true,
+    "ms": 53,
+    "detail": "heading: Reports",
+    "file": "033-eng-lead-open_reports.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /departments",
+    "loadedMs": 67,
+    "ok": true,
+    "ms": 53,
+    "detail": "heading: Departments",
+    "file": "034-eng-lead-open_departments.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /notifications",
+    "loadedMs": 74,
+    "ok": true,
+    "ms": 46,
+    "detail": "heading: Notifications",
+    "file": "035-eng-lead-open_notifications.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /privacy",
+    "loadedMs": 79,
+    "ok": true,
+    "ms": 61,
+    "detail": "heading: Account & privacy",
+    "file": "036-eng-lead-open_privacy.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /memory",
+    "loadedMs": 78,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "037-eng-lead-open_memory.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /messages",
+    "loadedMs": 88,
+    "ok": true,
+    "ms": 57,
+    "detail": "heading: Messages Planned",
+    "file": "038-eng-lead-open_messages.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "open /studio",
+    "loadedMs": 74,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Document studio Planned",
+    "file": "039-eng-lead-open_studio.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "workspace /w/256c963b-69c8-4649-a0ea-da910086b49a",
+    "loadedMs": 103,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Engineering",
+    "file": "040-eng-lead-workspace_w_256c963b-69c8-4649-a0ea-da910086b49a.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "sign out",
+    "loadedMs": 144,
+    "ok": true,
+    "ms": 144,
+    "detail": "",
+    "file": "041-eng-lead-sign_out.png"
+  },
+  {
+    "role": "engineer",
+    "name": "sign in",
+    "loadedMs": 946,
+    "ok": true,
+    "ms": 946,
+    "detail": "",
+    "file": "042-engineer-sign_in.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /",
+    "loadedMs": 112,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: A little clarity for your day.",
+    "file": "043-engineer-open_.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /work",
+    "loadedMs": 88,
+    "ok": true,
+    "ms": 54,
+    "detail": "heading: Work Hub",
+    "file": "044-engineer-open_work.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /requests",
+    "loadedMs": 86,
+    "ok": true,
+    "ms": 58,
+    "detail": "heading: My requests",
+    "file": "045-engineer-open_requests.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /approvals",
+    "loadedMs": 73,
+    "ok": true,
+    "ms": 62,
+    "detail": "heading: Approvals",
+    "file": "046-engineer-open_approvals.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /assistant",
+    "loadedMs": 94,
+    "ok": true,
+    "ms": 72,
+    "detail": "heading: Assistant",
+    "file": "047-engineer-open_assistant.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /knowledge",
+    "loadedMs": 66,
+    "ok": true,
+    "ms": 48,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "048-engineer-open_knowledge.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /workflows",
+    "loadedMs": 79,
+    "ok": true,
+    "ms": 64,
+    "detail": "heading: Workflows",
+    "file": "049-engineer-open_workflows.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /reports",
+    "loadedMs": 80,
+    "ok": true,
+    "ms": 58,
+    "detail": "heading: Reports",
+    "file": "050-engineer-open_reports.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /departments",
+    "loadedMs": 79,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Departments",
+    "file": "051-engineer-open_departments.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /notifications",
+    "loadedMs": 62,
+    "ok": true,
+    "ms": 47,
+    "detail": "heading: Notifications",
+    "file": "052-engineer-open_notifications.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /privacy",
+    "loadedMs": 73,
+    "ok": true,
+    "ms": 60,
+    "detail": "heading: Account & privacy",
+    "file": "053-engineer-open_privacy.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /memory",
+    "loadedMs": 67,
+    "ok": true,
+    "ms": 54,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "054-engineer-open_memory.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /messages",
+    "loadedMs": 92,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Messages Planned",
+    "file": "055-engineer-open_messages.png"
+  },
+  {
+    "role": "engineer",
+    "name": "open /studio",
+    "loadedMs": 71,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Document studio Planned",
+    "file": "056-engineer-open_studio.png"
+  },
+  {
+    "role": "engineer",
+    "name": "workspace /w/256c963b-69c8-4649-a0ea-da910086b49a",
+    "loadedMs": 98,
+    "ok": true,
+    "ms": 61,
+    "detail": "heading: Engineering",
+    "file": "057-engineer-workspace_w_256c963b-69c8-4649-a0ea-da910086b49a.png"
+  },
+  {
+    "role": "engineer",
+    "name": "sign out",
+    "loadedMs": 120,
+    "ok": true,
+    "ms": 120,
+    "detail": "",
+    "file": "058-engineer-sign_out.png"
+  },
+  {
+    "role": "finance",
+    "name": "sign in",
+    "loadedMs": 859,
+    "ok": true,
+    "ms": 859,
+    "detail": "",
+    "file": "059-finance-sign_in.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /",
+    "loadedMs": 102,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: A little clarity for your day.",
+    "file": "060-finance-open_.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /work",
+    "loadedMs": 67,
+    "ok": true,
+    "ms": 47,
+    "detail": "heading: Work Hub",
+    "file": "061-finance-open_work.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /requests",
+    "loadedMs": 97,
+    "ok": true,
+    "ms": 45,
+    "detail": "heading: My requests",
+    "file": "062-finance-open_requests.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /approvals",
+    "loadedMs": 101,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Approvals",
+    "file": "063-finance-open_approvals.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /assistant",
+    "loadedMs": 103,
+    "ok": true,
+    "ms": 66,
+    "detail": "heading: Assistant",
+    "file": "064-finance-open_assistant.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /knowledge",
+    "loadedMs": 109,
+    "ok": true,
+    "ms": 60,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "065-finance-open_knowledge.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /workflows",
+    "loadedMs": 93,
+    "ok": true,
+    "ms": 50,
+    "detail": "heading: Workflows",
+    "file": "066-finance-open_workflows.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /reports",
+    "loadedMs": 76,
+    "ok": true,
+    "ms": 46,
+    "detail": "heading: Reports",
+    "file": "067-finance-open_reports.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /departments",
+    "loadedMs": 73,
+    "ok": true,
+    "ms": 53,
+    "detail": "heading: Departments",
+    "file": "068-finance-open_departments.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /notifications",
+    "loadedMs": 74,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Notifications",
+    "file": "069-finance-open_notifications.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /privacy",
+    "loadedMs": 103,
+    "ok": true,
+    "ms": 59,
+    "detail": "heading: Account & privacy",
+    "file": "070-finance-open_privacy.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /memory",
+    "loadedMs": 81,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "071-finance-open_memory.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /messages",
+    "loadedMs": 84,
+    "ok": true,
+    "ms": 48,
+    "detail": "heading: Messages Planned",
+    "file": "072-finance-open_messages.png"
+  },
+  {
+    "role": "finance",
+    "name": "open /studio",
+    "loadedMs": 90,
+    "ok": true,
+    "ms": 57,
+    "detail": "heading: Document studio Planned",
+    "file": "073-finance-open_studio.png"
+  },
+  {
+    "role": "finance",
+    "name": "workspace /w/21b5dfef-c857-4a1d-8cb9-c15f57826c62",
+    "loadedMs": 76,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Finance",
+    "file": "074-finance-workspace_w_21b5dfef-c857-4a1d-8cb9-c15f57826c62.png"
+  },
+  {
+    "role": "finance",
+    "name": "sign out",
+    "loadedMs": 120,
+    "ok": true,
+    "ms": 120,
+    "detail": "",
+    "file": "075-finance-sign_out.png"
+  },
+  {
+    "role": "hr",
+    "name": "sign in",
+    "loadedMs": 856,
+    "ok": true,
+    "ms": 856,
+    "detail": "",
+    "file": "076-hr-sign_in.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /",
+    "loadedMs": 106,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: A little clarity for your day.",
+    "file": "077-hr-open_.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /work",
+    "loadedMs": 65,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Work Hub",
+    "file": "078-hr-open_work.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /requests",
+    "loadedMs": 79,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: My requests",
+    "file": "079-hr-open_requests.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /approvals",
+    "loadedMs": 71,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Approvals",
+    "file": "080-hr-open_approvals.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /assistant",
+    "loadedMs": 82,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Assistant",
+    "file": "081-hr-open_assistant.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /knowledge",
+    "loadedMs": 82,
+    "ok": true,
+    "ms": 47,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "082-hr-open_knowledge.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /workflows",
+    "loadedMs": 80,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Workflows",
+    "file": "083-hr-open_workflows.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /reports",
+    "loadedMs": 79,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Reports",
+    "file": "084-hr-open_reports.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /departments",
+    "loadedMs": 67,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Departments",
+    "file": "085-hr-open_departments.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /notifications",
+    "loadedMs": 62,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Notifications",
+    "file": "086-hr-open_notifications.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /privacy",
+    "loadedMs": 104,
+    "ok": true,
+    "ms": 47,
+    "detail": "heading: Account & privacy",
+    "file": "087-hr-open_privacy.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /memory",
+    "loadedMs": 72,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "088-hr-open_memory.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /messages",
+    "loadedMs": 80,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Messages Planned",
+    "file": "089-hr-open_messages.png"
+  },
+  {
+    "role": "hr",
+    "name": "open /studio",
+    "loadedMs": 71,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Document studio Planned",
+    "file": "090-hr-open_studio.png"
+  },
+  {
+    "role": "hr",
+    "name": "workspace /w/fd211a0d-e744-4f2f-97a5-5c319e6c2af6",
+    "loadedMs": 87,
+    "ok": true,
+    "ms": 54,
+    "detail": "heading: Human Resources",
+    "file": "091-hr-workspace_w_fd211a0d-e744-4f2f-97a5-5c319e6c2af6.png"
+  },
+  {
+    "role": "hr",
+    "name": "sign out",
+    "loadedMs": 119,
+    "ok": true,
+    "ms": 119,
+    "detail": "",
+    "file": "092-hr-sign_out.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "sign in",
+    "loadedMs": 829,
+    "ok": true,
+    "ms": 829,
+    "detail": "",
+    "file": "093-it-admin-sign_in.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /",
+    "loadedMs": 95,
+    "ok": true,
+    "ms": 45,
+    "detail": "heading: A little clarity for your day.",
+    "file": "094-it-admin-open_.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /work",
+    "loadedMs": 81,
+    "ok": true,
+    "ms": 53,
+    "detail": "heading: Work Hub",
+    "file": "095-it-admin-open_work.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /requests",
+    "loadedMs": 89,
+    "ok": true,
+    "ms": 54,
+    "detail": "heading: My requests",
+    "file": "096-it-admin-open_requests.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /approvals",
+    "loadedMs": 72,
+    "ok": true,
+    "ms": 40,
+    "detail": "heading: Approvals",
+    "file": "097-it-admin-open_approvals.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /assistant",
+    "loadedMs": 87,
+    "ok": true,
+    "ms": 54,
+    "detail": "heading: Assistant",
+    "file": "098-it-admin-open_assistant.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /knowledge",
+    "loadedMs": 97,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "099-it-admin-open_knowledge.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /workflows",
+    "loadedMs": 94,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Workflows",
+    "file": "100-it-admin-open_workflows.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /reports",
+    "loadedMs": 81,
+    "ok": true,
+    "ms": 46,
+    "detail": "heading: Reports",
+    "file": "101-it-admin-open_reports.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /departments",
+    "loadedMs": 76,
+    "ok": true,
+    "ms": 58,
+    "detail": "heading: Departments",
+    "file": "102-it-admin-open_departments.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /notifications",
+    "loadedMs": 86,
+    "ok": true,
+    "ms": 59,
+    "detail": "heading: Notifications",
+    "file": "103-it-admin-open_notifications.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /privacy",
+    "loadedMs": 106,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Account & privacy",
+    "file": "104-it-admin-open_privacy.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /memory",
+    "loadedMs": 72,
+    "ok": true,
+    "ms": 46,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "105-it-admin-open_memory.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /messages",
+    "loadedMs": 80,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Messages Planned",
+    "file": "106-it-admin-open_messages.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "open /studio",
+    "loadedMs": 70,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Document studio Planned",
+    "file": "107-it-admin-open_studio.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "workspace /w/e8430c6b-b5e8-49b1-bfd9-478fe5ada85e",
+    "loadedMs": 86,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: IT & Security",
+    "file": "108-it-admin-workspace_w_e8430c6b-b5e8-49b1-bfd9-478fe5ada85e.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "sign out",
+    "loadedMs": 111,
+    "ok": true,
+    "ms": 111,
+    "detail": "",
+    "file": "109-it-admin-sign_out.png"
+  },
+  {
+    "role": "security",
+    "name": "sign in",
+    "loadedMs": 830,
+    "ok": true,
+    "ms": 830,
+    "detail": "",
+    "file": "110-security-sign_in.png"
+  },
+  {
+    "role": "security",
+    "name": "open /",
+    "loadedMs": 83,
+    "ok": true,
+    "ms": 60,
+    "detail": "heading: A little clarity for your day.",
+    "file": "111-security-open_.png"
+  },
+  {
+    "role": "security",
+    "name": "open /work",
+    "loadedMs": 77,
+    "ok": true,
+    "ms": 56,
+    "detail": "heading: Work Hub",
+    "file": "112-security-open_work.png"
+  },
+  {
+    "role": "security",
+    "name": "open /requests",
+    "loadedMs": 84,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: My requests",
+    "file": "113-security-open_requests.png"
+  },
+  {
+    "role": "security",
+    "name": "open /approvals",
+    "loadedMs": 81,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Approvals",
+    "file": "114-security-open_approvals.png"
+  },
+  {
+    "role": "security",
+    "name": "open /assistant",
+    "loadedMs": 101,
+    "ok": true,
+    "ms": 66,
+    "detail": "heading: Assistant",
+    "file": "115-security-open_assistant.png"
+  },
+  {
+    "role": "security",
+    "name": "open /knowledge",
+    "loadedMs": 79,
+    "ok": true,
+    "ms": 48,
+    "detail": "heading: Knowledge, with its sources.",
+    "file": "116-security-open_knowledge.png"
+  },
+  {
+    "role": "security",
+    "name": "open /workflows",
+    "loadedMs": 89,
+    "ok": true,
+    "ms": 49,
+    "detail": "heading: Workflows",
+    "file": "117-security-open_workflows.png"
+  },
+  {
+    "role": "security",
+    "name": "open /reports",
+    "loadedMs": 96,
+    "ok": true,
+    "ms": 55,
+    "detail": "heading: Reports",
+    "file": "118-security-open_reports.png"
+  },
+  {
+    "role": "security",
+    "name": "open /departments",
+    "loadedMs": 75,
+    "ok": true,
+    "ms": 53,
+    "detail": "heading: Departments",
+    "file": "119-security-open_departments.png"
+  },
+  {
+    "role": "security",
+    "name": "open /notifications",
+    "loadedMs": 88,
+    "ok": true,
+    "ms": 52,
+    "detail": "heading: Notifications",
+    "file": "120-security-open_notifications.png"
+  },
+  {
+    "role": "security",
+    "name": "open /privacy",
+    "loadedMs": 95,
+    "ok": true,
+    "ms": 51,
+    "detail": "heading: Account & privacy",
+    "file": "121-security-open_privacy.png"
+  },
+  {
+    "role": "security",
+    "name": "open /memory",
+    "loadedMs": 69,
+    "ok": true,
+    "ms": 45,
+    "detail": "heading: Memory & decisions Planned",
+    "file": "122-security-open_memory.png"
+  },
+  {
+    "role": "security",
+    "name": "open /messages",
+    "loadedMs": 90,
+    "ok": true,
+    "ms": 57,
+    "detail": "heading: Messages Planned",
+    "file": "123-security-open_messages.png"
+  },
+  {
+    "role": "security",
+    "name": "open /studio",
+    "loadedMs": 68,
+    "ok": true,
+    "ms": 45,
+    "detail": "heading: Document studio Planned",
+    "file": "124-security-open_studio.png"
+  },
+  {
+    "role": "security",
+    "name": "workspace /w/e8430c6b-b5e8-49b1-bfd9-478fe5ada85e",
+    "loadedMs": 75,
+    "ok": true,
+    "ms": 47,
+    "detail": "heading: IT & Security",
+    "file": "125-security-workspace_w_e8430c6b-b5e8-49b1-bfd9-478fe5ada85e.png"
+  },
+  {
+    "role": "security",
+    "name": "sign out",
+    "loadedMs": 102,
+    "ok": true,
+    "ms": 102,
+    "detail": "",
+    "file": "126-security-sign_out.png"
+  }
+]

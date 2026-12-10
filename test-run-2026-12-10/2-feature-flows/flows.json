@@ -1,0 +1,479 @@
+[
+  {
+    "role": "engineer",
+    "name": "sign in",
+    "loadedMs": 875,
+    "ok": true,
+    "ms": 875,
+    "detail": "",
+    "file": "001-engineer-sign_in.png"
+  },
+  {
+    "role": "engineer",
+    "name": "submit purchase request (150 EUR)",
+    "loadedMs": 780,
+    "ok": true,
+    "ms": 780,
+    "detail": "appears in My requests as submitted",
+    "file": "002-engineer-submit_purchase_request_150_EUR_.png"
+  },
+  {
+    "role": "engineer",
+    "name": "submit second purchase request (to reject)",
+    "loadedMs": 154,
+    "ok": true,
+    "ms": 154,
+    "detail": "",
+    "file": "003-engineer-submit_second_purchase_request_to_reject_.png"
+  },
+  {
+    "role": "engineer",
+    "name": "request leave (2026-12-17, one day)",
+    "loadedMs": 146,
+    "ok": true,
+    "ms": 146,
+    "detail": "leave appears as submitted",
+    "file": "004-engineer-request_leave_2026-12-17_one_day_.png"
+  },
+  {
+    "role": "engineer",
+    "name": "leave in a year without allowance is refused",
+    "loadedMs": 83,
+    "ok": true,
+    "ms": 83,
+    "detail": "refused: No leave allowance is set for 2027 yet. Ask HR to set it.",
+    "file": "005-engineer-leave_in_a_year_without_allowance_is_refused.png"
+  },
+  {
+    "role": "engineer",
+    "name": "overlapping leave is refused",
+    "loadedMs": 89,
+    "ok": true,
+    "ms": 89,
+    "detail": "refused: This overlaps an existing leave request.",
+    "file": "006-engineer-overlapping_leave_is_refused.png"
+  },
+  {
+    "role": "finance",
+    "name": "sign in",
+    "loadedMs": 807,
+    "ok": true,
+    "ms": 807,
+    "detail": "",
+    "file": "007-finance-sign_in.png"
+  },
+  {
+    "role": "finance",
+    "name": "approve purchase \"monitor arm\"",
+    "loadedMs": 751,
+    "ok": true,
+    "ms": 751,
+    "detail": "decision recorded",
+    "file": "008-finance-approve_purchase_monitor_arm_.png"
+  },
+  {
+    "role": "finance",
+    "name": "reject purchase \"espresso machine\"",
+    "loadedMs": 699,
+    "ok": true,
+    "ms": 699,
+    "detail": "decision recorded",
+    "file": "009-finance-reject_purchase_espresso_machine_.png"
+  },
+  {
+    "role": "engineer",
+    "name": "requester sees both decisions",
+    "loadedMs": 591,
+    "ok": true,
+    "ms": 591,
+    "detail": "monitor arm: approved; espresso machine: rejected",
+    "file": "010-engineer-requester_sees_both_decisions.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "sign in",
+    "loadedMs": 798,
+    "ok": true,
+    "ms": 798,
+    "detail": "",
+    "file": "011-eng-lead-sign_in.png"
+  },
+  {
+    "role": "hr",
+    "name": "sign in",
+    "loadedMs": 818,
+    "ok": true,
+    "ms": 818,
+    "detail": "",
+    "file": "012-hr-sign_in.png"
+  },
+  {
+    "role": "hr",
+    "name": "approve this run's leave request",
+    "loadedMs": 68,
+    "ok": true,
+    "ms": 68,
+    "detail": "leave approved",
+    "file": "013-hr-approve_this_run_s_leave_request.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "create project",
+    "loadedMs": 294,
+    "ok": true,
+    "ms": 294,
+    "detail": "",
+    "file": "014-eng-lead-create_project.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "add task to project",
+    "loadedMs": 177,
+    "ok": true,
+    "ms": 177,
+    "detail": "errors: HTTP 404 /api/graph/project/5d6e678a-077f-4e2d-b75a-84e6f0b9aa77/neighbourhood | console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "file": "015-eng-lead-add_task_to_project.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "upload PDF document",
+    "loadedMs": 1500,
+    "ok": true,
+    "ms": 1500,
+    "detail": "uploaded and listed",
+    "file": "016-eng-lead-upload_PDF_document.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "search documents (finds the new PDF)",
+    "loadedMs": 38,
+    "ok": true,
+    "ms": 38,
+    "detail": "search result contains the uploaded PDF",
+    "file": "017-eng-lead-search_documents_finds_the_new_PDF_.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "assistant: status of project A17",
+    "loadedMs": 32233,
+    "ok": true,
+    "ms": 32233,
+    "detail": "4 checked statements, first statement after 29018 ms, complete after 32110 ms — Project A17 is currently blocked. ✓ Project A17's overall status is blocked. E1 ✓ Thermal validation retest task is blocked. E1 ✓ Update tolerance specification task is done. E1 ✓ Order replacement cooling module task is",
+    "file": "018-eng-lead-assistant_status_of_project_A17.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "assistant: which tasks are blocked",
+    "loadedMs": 13827,
+    "ok": true,
+    "ms": 13827,
+    "detail": "3 checked statements, first statement after 11215 ms, complete after 13785 ms — The Thermal validation retest task is blocked. Partly answered. Not determined from the available evidence: how this is connected: tasks ✓ The Thermal validation retest task is blocked. E1 ✓ The Update tolerance specific",
+    "file": "019-eng-lead-assistant_which_tasks_are_blocked.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "assistant: answer from the PDF uploaded seconds ago",
+    "loadedMs": 4029,
+    "ok": true,
+    "ms": 4029,
+    "detail": "0 statements, mentions 45: false, complete after 3996 ms — Cannot determine this from the company data available to you. Cannot determine this from the company data available to you. Not found: the figures for temperature limit for the cooling loop of test rig D99 Sources E1 · E",
+    "file": "020-eng-lead-assistant_answer_from_the_PDF_uploaded_seconds_ago.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "assistant: PDF report + download",
+    "loadedMs": 45481,
+    "ok": true,
+    "ms": 45481,
+    "detail": "downloaded abteilo-engineering-progress-report-2026-12-10.pdf",
+    "file": "021-eng-lead-assistant_PDF_report_download.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "reports: list and download saved PDF + Word",
+    "loadedMs": 1073,
+    "ok": true,
+    "ms": 1073,
+    "detail": "downloaded abteilo-engineering-progress-report-2026-12-10.pdf, abteilo-engineering-progress-report-2026-12-10.docx",
+    "file": "022-eng-lead-reports_list_and_download_saved_PDF_Word.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "assistant: PDF question again, 2+ minutes after upload",
+    "loadedMs": 10255,
+    "ok": true,
+    "ms": 10255,
+    "detail": "1 statements, mentions 45: true, complete after 10108 ms — The temperature limit for the cooling loop of rig D99 is 45 degrees Celsius. Summary not verified Cannot determine this from the company data available to you. Not found: the facts asked for of D99 ≈ The cooling loop for",
+    "file": "023-eng-lead-assistant_PDF_question_again_2_minutes_after_upload.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "sign in",
+    "loadedMs": 858,
+    "ok": true,
+    "ms": 858,
+    "detail": "",
+    "file": "024-it-admin-sign_in.png"
+  },
+  {
+    "role": "it-admin",
+    "name": "propose role change",
+    "loadedMs": 364,
+    "ok": true,
+    "ms": 364,
+    "detail": "proposal listed",
+    "file": "025-it-admin-propose_role_change.png"
+  },
+  {
+    "role": "security",
+    "name": "sign in",
+    "loadedMs": 840,
+    "ok": true,
+    "ms": 840,
+    "detail": "",
+    "file": "026-security-sign_in.png"
+  },
+  {
+    "role": "security",
+    "name": "reject role change (second person rule)",
+    "loadedMs": 697,
+    "ok": true,
+    "ms": 697,
+    "detail": "",
+    "file": "027-security-reject_role_change_second_person_rule_.png"
+  },
+  {
+    "role": "engineer",
+    "name": "two-step sign-in: turn on",
+    "loadedMs": 826,
+    "ok": true,
+    "ms": 826,
+    "detail": "enabled, recovery codes shown",
+    "file": "028-engineer-two-step_sign-in_turn_on.png"
+  },
+  {
+    "role": "engineer",
+    "name": "replayed authenticator code is refused",
+    "loadedMs": 339,
+    "ok": true,
+    "ms": 339,
+    "detail": "refused: same code cannot be used twice",
+    "file": "029-engineer-replayed_authenticator_code_is_refused.png"
+  },
+  {
+    "role": "engineer",
+    "name": "sign in with password + authenticator code",
+    "loadedMs": 6029,
+    "ok": true,
+    "ms": 6029,
+    "detail": "second step asked and accepted",
+    "file": "030-engineer-sign_in_with_password_authenticator_code.png"
+  },
+  {
+    "role": "engineer",
+    "name": "two-step sign-in: turn off",
+    "loadedMs": 30515,
+    "ok": true,
+    "ms": 30515,
+    "detail": "disabled again (account restored)",
+    "file": "031-engineer-two-step_sign-in_turn_off.png"
+  },
+  {
+    "role": "finance",
+    "name": "finance workspace: budgets & approvals",
+    "loadedMs": 220,
+    "ok": true,
+    "ms": 205,
+    "detail": "",
+    "file": "032-finance-finance_workspace_budgets_approvals.png"
+  },
+  {
+    "role": "finance",
+    "name": "assistant: budget left this quarter",
+    "loadedMs": 5026,
+    "ok": true,
+    "ms": 5026,
+    "detail": "1 checked statements, first statement after 4950 ms, complete after 4951 ms — There are no budgets recorded as of December 10, 2026. Summary not verified Cannot determine this from the company data available to you. Not found: the figures for budget ? No budgets were recorded as of December 10, 20",
+    "file": "033-finance-assistant_budget_left_this_quarter.png"
+  },
+  {
+    "role": "finance",
+    "name": "global search (Ctrl K) → Finance",
+    "loadedMs": 608,
+    "ok": true,
+    "ms": 608,
+    "detail": "",
+    "file": "034-finance-global_search_Ctrl_K_Finance.png"
+  },
+  {
+    "role": "finance",
+    "name": "notifications",
+    "loadedMs": 27,
+    "ok": true,
+    "ms": 27,
+    "detail": "",
+    "file": "035-finance-notifications.png"
+  },
+  {
+    "role": "finance",
+    "name": "workflows: test an amount against the purchase workflow",
+    "loadedMs": 5606,
+    "ok": false,
+    "ms": 5606,
+    "detail": "locator.waitFor: Timeout 5000ms exceeded.",
+    "file": "036-finance-workflows_test_an_amount_against_the_purchase_workflow.png"
+  },
+  {
+    "role": "finance",
+    "name": "workflows: How it works today",
+    "loadedMs": 38,
+    "ok": true,
+    "ms": 38,
+    "detail": "",
+    "file": "037-finance-workflows_How_it_works_today.png"
+  },
+  {
+    "role": "finance",
+    "name": "workflows: More templates",
+    "loadedMs": 48,
+    "ok": true,
+    "ms": 48,
+    "detail": "",
+    "file": "038-finance-workflows_More_templates.png"
+  },
+  {
+    "role": "finance",
+    "name": "knowledge library",
+    "loadedMs": 602,
+    "ok": true,
+    "ms": 602,
+    "detail": "",
+    "file": "039-finance-knowledge_library.png"
+  },
+  {
+    "role": "owner",
+    "name": "sign in",
+    "loadedMs": 869,
+    "ok": true,
+    "ms": 869,
+    "detail": "",
+    "file": "040-owner-sign_in.png"
+  },
+  {
+    "role": "owner",
+    "name": "company assistant on Today: what needs attention",
+    "loadedMs": 10193,
+    "ok": true,
+    "ms": 10193,
+    "detail": "The cooling system redesign project (A17) is blocked due to a thermal validation retest. Summary not verified Partly answered. Not determined from the available evidence: the figures for budget pressure ✓ There are 7 act",
+    "file": "041-owner-company_assistant_on_Today_what_needs_attention.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI briefing",
+    "loadedMs": 990,
+    "ok": true,
+    "ms": 990,
+    "detail": "Company overview Aggregate signals, the owner briefing and AI usage, without individual productivity rankings. Overview AI briefing AI usage New chat RECENT No chats yet. The answer, with the context.",
+    "file": "042-owner-AI_briefing.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI usage",
+    "loadedMs": 32,
+    "ok": true,
+    "ms": 32,
+    "detail": "",
+    "file": "043-owner-AI_usage.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI models: test general_local",
+    "loadedMs": 12312,
+    "ok": true,
+    "ms": 12312,
+    "detail": "OK",
+    "file": "044-owner-AI_models_test_general_local.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI models: test engineering_local",
+    "loadedMs": 8365,
+    "ok": true,
+    "ms": 8365,
+    "detail": "OK",
+    "file": "045-owner-AI_models_test_engineering_local.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI models: test light_local",
+    "loadedMs": 34348,
+    "ok": true,
+    "ms": 34348,
+    "detail": "OK",
+    "file": "046-owner-AI_models_test_light_local.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI models: test vllm_7b",
+    "loadedMs": 19706,
+    "ok": false,
+    "ms": 19706,
+    "detail": "locator.innerText: Error: strict mode violation: locator('tr').filter({ hasText: 'vllm_7b' }) resolved to 5 elements:",
+    "file": "047-owner-AI_models_test_vllm_7b.png"
+  },
+  {
+    "role": "owner",
+    "name": "AI models: test vllm_local",
+    "loadedMs": 938,
+    "ok": true,
+    "ms": 938,
+    "detail": "MODEL_UNAVAILABLE",
+    "file": "048-owner-AI_models_test_vllm_local.png"
+  },
+  {
+    "role": "owner",
+    "name": "people: search and open Jonas",
+    "loadedMs": 1006,
+    "ok": true,
+    "ms": 1006,
+    "detail": "",
+    "file": "049-owner-people_search_and_open_Jonas.png"
+  },
+  {
+    "role": "owner",
+    "name": "audit log shows today's test actions",
+    "loadedMs": 849,
+    "ok": true,
+    "ms": 849,
+    "detail": "199 rows visible",
+    "file": "050-owner-audit_log_shows_today_s_test_actions.png"
+  },
+  {
+    "role": "owner",
+    "name": "company settings: General",
+    "loadedMs": 679,
+    "ok": true,
+    "ms": 679,
+    "detail": "",
+    "file": "051-owner-company_settings_General.png"
+  },
+  {
+    "role": "owner",
+    "name": "company settings: Departments",
+    "loadedMs": 665,
+    "ok": true,
+    "ms": 665,
+    "detail": "",
+    "file": "052-owner-company_settings_Departments.png"
+  },
+  {
+    "role": "owner",
+    "name": "company settings: Data & retention",
+    "loadedMs": 705,
+    "ok": true,
+    "ms": 705,
+    "detail": "",
+    "file": "053-owner-company_settings_Data_retention.png"
+  }
+]

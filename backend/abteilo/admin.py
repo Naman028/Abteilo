@@ -6,21 +6,24 @@ individual employees' business records. Usage is reported per department and
 model, not per person (BetrVG / BDSG: no covert performance monitoring).
 """
 
+import re
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, EmailStr, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from abteilo import audit, company, retention, security
-from abteilo.ai import gateway
+from abteilo.ai import credentials, discovery, gateway
 from abteilo.ai.embeddings import get_embedder
-from abteilo.ai.providers import EXTERNAL_PROVIDERS, ChatMessage
+from abteilo.ai.providers import EXTERNAL_PROVIDERS, ChatMessage, ProviderError
 from abteilo.authz import Principal
 from abteilo.config import get_settings
 from abteilo.db import set_clause
@@ -525,8 +528,14 @@ def api_revoke_role(user_id: UUID, assignment_id: UUID, p: Principal = Depends(c
 
 
 # --- models and routing ----------------------------------------------------------------
+# No model name is built in: a profile's model is picked from what the provider offers (discovery) or typed by an
+# admin. Routing, fallbacks and the Assistant point at the profile's code, which never changes.
 Provider = Literal["ollama", "vllm", "openai_compatible", "anthropic"]
-ModelName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")]
+ModelName = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9._:/@-]{1,120}$")]
+MaxTokens = Annotated[int, Field(ge=64, le=32000)]
+Purpose = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
+LOCAL_PROVIDERS = ("ollama", "vllm")
+STATUS_PROBE_SECONDS = 3.0
 
 
 class ModelProfileView(BaseModel):
@@ -540,24 +549,31 @@ class ModelProfileView(BaseModel):
     enabled: bool
     external: bool
     fallback_code: str | None = None
+    # False: the provider's latest list (checked at models_checked_at) does not name this model. None: not known.
+    model_listed: bool | None = None
+    models_checked_at: datetime | None = None
+    removable: bool = False             # added by an admin in the console (seeded profiles stay)
 
 
 class CreateModelProfile(BaseModel):
-    code: Code
+    model_config = ConfigDict(extra="forbid")
+    code: Code | None = None            # made from the name when omitted; it never changes afterwards
     display_name: Name
     provider: Provider
     model_name: ModelName
-    purpose: Annotated[str, StringConstraints(max_length=300)] = ""
-    max_output_tokens: int = Field(1500, ge=64, le=16000)
+    purpose: Purpose = ""
+    max_output_tokens: MaxTokens = 1500
     temperature: Decimal = Field(Decimal("0.2"), ge=0, le=1)
     enabled: bool = True
 
 
 class UpdateModelProfile(BaseModel):
+    # No `code` and no `provider`: a request naming either is refused (422), it is never silently ignored.
+    model_config = ConfigDict(extra="forbid")
     display_name: Name | None = None
     model_name: ModelName | None = None
-    purpose: Annotated[str, StringConstraints(max_length=300)] | None = None
-    max_output_tokens: int | None = Field(None, ge=64, le=16000)
+    purpose: Purpose | None = None
+    max_output_tokens: MaxTokens | None = None
     temperature: Decimal | None = Field(None, ge=0, le=1)
     enabled: bool | None = None
 
@@ -575,22 +591,65 @@ class SetRoute(BaseModel):
     profile_code: Code
 
 
+class SavedKeyView(BaseModel):
+    last4: str
+    base_url: str | None
+    set_by: str
+    set_at: datetime
+
+
 class ProviderStatus(BaseModel):
     provider: str
+    local: bool
     configured: bool
-    reachable: bool | None
-    installed_models: list[str]
+    reachable: bool | None              # local providers are asked live; external ones only on request
+    key_source: Literal["saved", "environment"] | None = None
+    key: SavedKeyView | None = None     # a key saved in the console: never the key, only its last 4 characters
+    models: list[str]
+    checked_at: datetime | None
+
+
+class DiscoveredModels(BaseModel):
+    provider: str
+    models: list[str]
+    checked_at: datetime | None
+    error_code: str | None              # set when this check failed; models are then the last known list
+
+
+class SetProviderKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_key: SecretStr                  # write-only: checked here, encrypted, never returned or logged
+    base_url: Annotated[str, StringConstraints(max_length=300)] | None = None
 
 
 class ModelTestResult(BaseModel):
     ok: bool
     error_code: str | None
+    latency_ms: int | None = None
+
+
+_PROFILE_COLUMNS = ("SELECT code, display_name, provider, model_name, purpose, max_output_tokens, temperature, enabled,"
+                    " fallback_code, created_by IS NOT NULL AS removable FROM core.model_profiles WHERE removed_at IS NULL")
 
 
 def _profiles(conn) -> list[ModelProfileView]:
-    rows = conn.execute(text("SELECT code, display_name, provider, model_name, purpose, max_output_tokens, temperature,"
-                             " enabled, fallback_code FROM core.model_profiles ORDER BY code")).mappings()
-    return [ModelProfileView(**r, external=r["provider"] in EXTERNAL_PROVIDERS) for r in rows]
+    found = discovery.cached(conn)
+    out = []
+    for r in conn.execute(text(_PROFILE_COLUMNS + " ORDER BY code")).mappings():
+        listed = found.get(r["provider"])
+        out.append(ModelProfileView(
+            **r, external=r["provider"] in EXTERNAL_PROVIDERS,
+            # An empty list says nothing about one model (e.g. a server that is still starting): no flag then.
+            model_listed=(r["model_name"] in listed.models) if listed and listed.models else None,
+            models_checked_at=listed.checked_at if listed else None))
+    return out
+
+
+def _profile(conn, code: str) -> ModelProfileView:
+    profile = next((m for m in _profiles(conn) if m.code == code), None)
+    if profile is None:
+        raise NotFound()
+    return profile
 
 
 def _routes(conn) -> list[RouteView]:
@@ -602,9 +661,31 @@ def _routes(conn) -> list[RouteView]:
     return [RouteView(**r) for r in rows]
 
 
+def _name_free(conn, display_name: str, except_code: str | None = None) -> None:
+    if conn.execute(text("SELECT 1 FROM core.model_profiles WHERE removed_at IS NULL AND lower(display_name) = lower(:n)"
+                         " AND code IS DISTINCT FROM :c"), {"n": display_name, "c": except_code}).first():
+        raise Conflict("There is already a model profile with this name.", code="MODEL_PROFILE_NAME_TAKEN")
+
+
+def code_for(display_name: str, taken: set[str]) -> str:
+    """A code made from the name: lower-case letters, digits and _, a letter first, unique among all codes ever
+    used in the company (removed profiles keep theirs)."""
+    ascii_name = unicodedata.normalize("NFKD", display_name).encode("ascii", "ignore").decode().lower()
+    base = re.sub(r"[^a-z0-9]+", "_", ascii_name).strip("_")[:36].rstrip("_")
+    if base[:1].isdigit():
+        base = f"m_{base}"
+    if len(base) < 2:
+        base = "profile"
+    code, n = base, 2
+    while code in taken:
+        code, n = f"{base}_{n}", n + 1
+    return code
+
+
 @router.get("/models", response_model=list[ModelProfileView])
 def api_models(p: Principal = Depends(current_principal)):
-    """Configured AI model profiles. Requires ``model.manage``."""
+    """Configured AI model profiles, each flagged when its model is missing from the provider's latest list.
+    Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         return _profiles(conn)
@@ -612,40 +693,73 @@ def api_models(p: Principal = Depends(current_principal)):
 
 @router.post("/models", response_model=ModelProfileView, status_code=201)
 def api_create_model(body: CreateModelProfile, p: Principal = Depends(current_principal)):
-    """Add an AI model profile. 409 when the code is already used. Requires ``model.manage``."""
+    """Add an AI model profile. The code is made from the name unless given; 409 when the code or the name is
+    already used. Requires ``model.manage``."""
     p.require("model.manage")
     try:
         with tx(p) as conn:
+            _name_free(conn, body.display_name)
+            code = body.code or code_for(body.display_name, set(conn.execute(
+                text("SELECT code FROM core.model_profiles")).scalars()))
             conn.execute(text(
                 "INSERT INTO core.model_profiles (company_id, code, display_name, provider, model_name, purpose,"
-                " max_output_tokens, temperature, enabled) VALUES (core.current_company_id(), :code, :display_name,"
-                " :provider, :model_name, :purpose, :max_output_tokens, :temperature, :enabled)"
-            ), body.model_dump())
-            audit.record(conn, p.company_id, p.user_id, "model.profile_created", "model_profile", body.code,
+                " max_output_tokens, temperature, enabled, created_by) VALUES (core.current_company_id(), :code,"
+                " :display_name, :provider, :model_name, :purpose, :max_output_tokens, :temperature, :enabled, :u)"
+            ), {**body.model_dump(), "code": code, "u": p.user_id})
+            audit.record(conn, p.company_id, p.user_id, "model.profile_created", "model_profile", code,
                          {"provider": body.provider, "model_name": body.model_name})
-            return next(m for m in _profiles(conn) if m.code == body.code)
+            return _profile(conn, code)
     except IntegrityError as exc:
         raise Conflict("A model profile with this code already exists.") from exc
 
 
 @router.patch("/models/{code}", response_model=ModelProfileView)
 def api_update_model(code: Code, body: UpdateModelProfile, p: Principal = Depends(current_principal)):
-    """Change a model profile (name, model, purpose, output limit, temperature, enabled); only the fields sent. 404
-    when it does not exist. Requires ``model.manage``."""
+    """Change a model profile (name, model, purpose, answer length, temperature, enabled); only the fields sent.
+    The code and the provider never change (422 when sent). 404 when it does not exist. Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         changes = body.model_dump(exclude_unset=True, exclude_none=True)
+        if "display_name" in changes:
+            _name_free(conn, changes["display_name"], code)
         if changes:
             if conn.execute(text(f"UPDATE core.model_profiles SET {set_clause(changes)}, updated_at = now()"
-                                 " WHERE code = :code RETURNING code"),
+                                 " WHERE code = :code AND removed_at IS NULL RETURNING code"),
                             {**changes, "code": code}).first() is None:
                 raise NotFound()
             audit.record(conn, p.company_id, p.user_id, "model.profile_updated", "model_profile", code,
                          {k: str(v) for k, v in changes.items()})
-        profile = next((m for m in _profiles(conn) if m.code == code), None)
-        if profile is None:
+        return _profile(conn, code)
+
+
+@router.delete("/models/{code}", response_model=list[ModelProfileView])
+def api_remove_model(code: Code, p: Principal = Depends(current_principal)):
+    """Remove a profile an admin added (seeded profiles stay: 409 MODEL_PROFILE_BUILT_IN). Departments routed to it
+    use the company default again and profiles falling back to it get no fallback; refused while it is the company
+    default (409 MODEL_PROFILE_IS_DEFAULT). The profile is kept, disabled, so its code is never reused and usage
+    history stays truthful. Requires ``model.manage``."""
+    p.require("model.manage")
+    with tx(p) as conn:
+        row = conn.execute(text("SELECT created_by FROM core.model_profiles WHERE code = :c AND removed_at IS NULL"
+                                " FOR UPDATE"), {"c": code}).first()
+        if row is None:
             raise NotFound()
-        return profile
+        if row.created_by is None:
+            raise Conflict("Profiles that came with Abteilo can be disabled, not removed.", code="MODEL_PROFILE_BUILT_IN")
+        if conn.execute(text("SELECT 1 FROM core.model_routes WHERE profile_code = :c AND department_id IS NULL"),
+                        {"c": code}).first():
+            raise Conflict("This profile is the company default. Route the company default to another profile first.",
+                           code="MODEL_PROFILE_IS_DEFAULT")
+        routes = conn.execute(text("DELETE FROM core.model_routes WHERE profile_code = :c RETURNING department_id,"
+                                   " task_class"), {"c": code}).all()
+        fallbacks = conn.execute(text("UPDATE core.model_profiles SET fallback_code = NULL, updated_at = now()"
+                                      " WHERE fallback_code = :c RETURNING code"), {"c": code}).scalars().all()
+        conn.execute(text("UPDATE core.model_profiles SET removed_at = now(), enabled = false, fallback_code = NULL,"
+                          " updated_at = now() WHERE code = :c"), {"c": code})
+        audit.record(conn, p.company_id, p.user_id, "model.profile_removed", "model_profile", code, {
+            "routes_reset": [{"department_id": str(r.department_id), "task_class": r.task_class} for r in routes],
+            "fallbacks_cleared": list(fallbacks)})
+        return _profiles(conn)
 
 
 class SetFallback(BaseModel):
@@ -658,7 +772,8 @@ def api_set_fallback(code: Code, body: SetFallback, p: Principal = Depends(curre
     make a loop or a chain longer than 3. Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
-        fallbacks = dict(conn.execute(text("SELECT code, fallback_code FROM core.model_profiles FOR UPDATE")).all())
+        fallbacks = dict(conn.execute(text("SELECT code, fallback_code FROM core.model_profiles WHERE removed_at IS NULL"
+                                           " FOR UPDATE")).all())
         if code not in fallbacks or (body.fallback_code is not None and body.fallback_code not in fallbacks):
             raise NotFound()
         fallbacks[code] = body.fallback_code
@@ -679,7 +794,7 @@ def api_set_fallback(code: Code, body: SetFallback, p: Principal = Depends(curre
                      {"f": body.fallback_code, "c": code})
         audit.record(conn, p.company_id, p.user_id, "model.fallback_set", "model_profile", code,
                      {"fallback_code": body.fallback_code})
-        return next(m for m in _profiles(conn) if m.code == code)
+        return _profile(conn, code)
 
 
 @router.get("/model-routes", response_model=list[RouteView])
@@ -697,7 +812,8 @@ def api_set_route(body: SetRoute, p: Principal = Depends(current_principal)):
     with tx(p) as conn:
         if body.department_id is not None:
             load_department(conn, body.department_id)
-        if conn.execute(text("SELECT 1 FROM core.model_profiles WHERE code = :c"), {"c": body.profile_code}).first() is None:
+        if conn.execute(text("SELECT 1 FROM core.model_profiles WHERE code = :c AND removed_at IS NULL"),
+                        {"c": body.profile_code}).first() is None:
             raise NotFound()
         conn.execute(text(
             "INSERT INTO core.model_routes (id, company_id, department_id, task_class, profile_code)"
@@ -722,37 +838,122 @@ def api_reset_route(department_id: UUID, task_class: Literal["general", "heavy"]
         return _routes(conn)
 
 
-def _vllm_status(settings) -> ProviderStatus:
-    if not settings.vllm_url:
-        return ProviderStatus(provider="vllm", configured=False, reachable=None, installed_models=[])
-    try:
-        r = httpx.get(f"{settings.vllm_url.rstrip('/')}/models", timeout=3)
-        models = sorted(m["id"] for m in r.json().get("data", []))[:100] if r.status_code == 200 else []
-        return ProviderStatus(provider="vllm", configured=True, reachable=r.status_code == 200, installed_models=models)
-    except (httpx.HTTPError, ValueError):
-        return ProviderStatus(provider="vllm", configured=True, reachable=False, installed_models=[])
+def _external_ai_enabled(conn) -> bool:
+    return bool(conn.execute(text("SELECT external_ai_enabled FROM core.company_settings")).scalar())
+
+
+def _key_status(conn, provider: str) -> ProviderStatus:
+    saved = credentials.saved_keys(conn).get(provider)
+    source = "saved" if saved else "environment" if credentials.environment_has(provider) else None
+    cache = discovery.cached(conn).get(provider)
+    return ProviderStatus(
+        provider=provider, local=False, configured=source is not None, reachable=None, key_source=source,
+        key=SavedKeyView(last4=saved.last4, base_url=saved.base_url, set_by=saved.set_by, set_at=saved.set_at)
+        if saved else None,
+        models=cache.models if cache else [], checked_at=cache.checked_at if cache else None)
 
 
 @router.get("/model-providers", response_model=list[ProviderStatus])
 def api_providers(p: Principal = Depends(current_principal)):
-    """Reachability and configuration status of each AI provider. Requires ``model.manage``."""
+    """Each AI provider: configured or not, the saved key's last 4 characters (never the key), and the models it
+    offered when last checked. Local providers (Ollama, vLLM) are asked live; external ones only through
+    ``GET /model-providers/{provider}/models``. Requires ``model.manage``."""
     p.require("model.manage")
     settings = get_settings()
-    installed: list[str] = []
-    reachable = False
-    try:
-        r = httpx.get(f"{settings.ollama_url.rstrip('/')}/api/tags", timeout=3)
-        reachable = r.status_code == 200
-        installed = sorted(m["name"] for m in r.json().get("models", []))[:100] if reachable else []
-    except (httpx.HTTPError, ValueError):
-        reachable = False
-    return [
-        ProviderStatus(provider="ollama", configured=True, reachable=reachable, installed_models=installed),
-        _vllm_status(settings),
-        ProviderStatus(provider="openai_compatible", configured=bool(settings.openai_compatible_url and settings.openai_compatible_api_key),
-                       reachable=None, installed_models=[]),
-        ProviderStatus(provider="anthropic", configured=settings.anthropic_api_key is not None, reachable=None, installed_models=[]),
-    ]
+    def probe(provider: str) -> list[str] | None:
+        try:
+            return discovery.list_models(provider, timeout=STATUS_PROBE_SECONDS)
+        except ProviderError:
+            return None
+
+    # Both local servers at once and outside any transaction: a server that is down costs one short wait, and
+    # holds no database connection meanwhile.
+    asked = [x for x in LOCAL_PROVIDERS if x == "ollama" or settings.vllm_url]
+    with ThreadPoolExecutor(max_workers=len(asked)) as pool:
+        live = dict(zip(asked, pool.map(probe, asked)))
+    with tx(p) as conn:
+        for provider, models in live.items():
+            if models is not None:
+                discovery.store(conn, provider, models)
+        found = discovery.cached(conn)
+        external = [_key_status(conn, provider) for provider in credentials.KEY_PROVIDERS]
+    local = []
+    for provider in LOCAL_PROVIDERS:
+        cache, configured = found.get(provider), provider == "ollama" or bool(settings.vllm_url)
+        local.append(ProviderStatus(provider=provider, local=True, configured=configured,
+                                    reachable=(live.get(provider) is not None) if configured else None,
+                                    models=cache.models if cache else [], checked_at=cache.checked_at if cache else None))
+    return local + external
+
+
+@router.get("/model-providers/{provider}/models", response_model=DiscoveredModels)
+def api_discover_models(provider: Provider, p: Principal = Depends(current_principal)):
+    """Ask the provider which models it offers now and keep the list with the time checked. On failure
+    ``error_code`` is set (EXTERNAL_AI_DISABLED, PROVIDER_NOT_CONFIGURED, PROVIDER_AUTH_FAILED, PROVIDER_TIMEOUT,
+    ...) and the last known list is returned. External providers are only asked while external AI is enabled.
+    Requires ``model.manage``."""
+    p.require("model.manage")
+    error, creds = None, None
+    with tx(p) as conn:
+        if provider in EXTERNAL_PROVIDERS:
+            if not _external_ai_enabled(conn):
+                error = "EXTERNAL_AI_DISABLED"
+            else:
+                try:
+                    creds = credentials.resolve(conn, provider)
+                except ProviderError as exc:
+                    error = exc.code
+                error = error or (None if creds else "PROVIDER_NOT_CONFIGURED")
+    models: list[str] = []
+    if error is None:                             # the call itself runs outside any transaction
+        try:
+            models = discovery.list_models(provider, creds)
+        except ProviderError as exc:
+            error = exc.code
+    with tx(p) as conn:
+        if error is None:
+            discovery.store(conn, provider, models)
+        cache = discovery.cached(conn).get(provider)
+    return DiscoveredModels(provider=provider, models=cache.models if cache else [],
+                            checked_at=cache.checked_at if cache else None, error_code=error)
+
+
+@router.put("/model-providers/{provider}/key", response_model=ProviderStatus)
+def api_set_provider_key(provider: credentials.KeyProvider, body: SetProviderKey,
+                         p: Principal = Depends(current_principal)):
+    """Save or replace the company's API key for Anthropic or an OpenAI-compatible service (with its https base
+    URL). Write-only: the key is encrypted with ABTEILO_SECRETS_KEY (409 SECRETS_KEY_NOT_CONFIGURED without it) and
+    only its last 4 characters are ever shown again. Takes precedence over the environment's key. The cached model
+    list is dropped; ask the provider again. Requires ``model.manage``."""
+    p.require("model.manage")
+    key = credentials.check_key(provider, body.api_key)
+    if provider == "openai_compatible":
+        base_url = credentials.check_base_url(body.base_url or "")
+    elif body.base_url:
+        raise Invalid("Only an OpenAI-compatible service takes a base URL.", code="PROVIDER_URL_INVALID")
+    else:
+        base_url = None
+    with tx(p) as conn:
+        replaced = credentials.save(conn, p.company_id, p.user_id, provider, key, base_url)
+        discovery.forget(conn, provider)
+        audit.record(conn, p.company_id, p.user_id, "model.provider_key_replaced" if replaced else "model.provider_key_set",
+                     "model_provider", provider, {"last4": key[-4:], "base_url": base_url})
+        return _key_status(conn, provider)
+
+
+@router.delete("/model-providers/{provider}/key", response_model=ProviderStatus)
+def api_remove_provider_key(provider: credentials.KeyProvider, p: Principal = Depends(current_principal)):
+    """Remove the company's saved key; the environment's key (if any) applies again. Profiles using this provider
+    then fail over to their fallback. 404 when no key is saved. Requires ``model.manage``."""
+    p.require("model.manage")
+    with tx(p) as conn:
+        before = credentials.remove(conn, provider)
+        if before is None:
+            raise NotFound()
+        discovery.forget(conn, provider)
+        audit.record(conn, p.company_id, p.user_id, "model.provider_key_removed", "model_provider", provider,
+                     {"last4": before.last4, "base_url": before.base_url})
+        return _key_status(conn, provider)
 
 
 class _Ping(BaseModel):
@@ -761,24 +962,28 @@ class _Ping(BaseModel):
 
 @router.post("/models/{code}/test", response_model=ModelTestResult)
 def api_test_model(code: Code, p: Principal = Depends(current_principal)):
-    """Send a short test prompt to a model profile and report latency or a safe error code. Requires
-    ``model.manage``."""
+    """Send a short test prompt to a model profile and report the time taken or a safe error code (e.g.
+    MODEL_NOT_FOUND when the provider does not accept the model, EXTERNAL_AI_DISABLED). Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         row = conn.execute(text("SELECT code, display_name, provider, model_name, temperature, external_ai_enabled"
-                                " FROM core.model_profiles, core.company_settings WHERE code = :c"), {"c": code}).first()
+                                " FROM core.model_profiles, core.company_settings WHERE code = :c AND removed_at IS NULL"),
+                           {"c": code}).first()
     if row is None:
         raise NotFound()
     if row.provider in EXTERNAL_PROVIDERS and not row.external_ai_enabled:
         return ModelTestResult(ok=False, error_code="EXTERNAL_AI_DISABLED")
     profile = gateway.Profile(row.code, row.display_name, row.provider, row.model_name, 64, float(row.temperature))
+    start = time.monotonic()
     try:
         gateway.complete(p, profile, output_model=_Ping, system="Reply with the JSON object {\"ok\": true}.",
                          messages=[ChatMessage("user", "ping")], stage="answer", task_class="general",
                          department_id=None, conversation_id=None, max_tokens=64)
-        return ModelTestResult(ok=True, error_code=None)
+        return ModelTestResult(ok=True, error_code=None, latency_ms=int((time.monotonic() - start) * 1000))
     except gateway.ModelUnavailable as exc:
-        return ModelTestResult(ok=False, error_code=exc.code)
+        cause = exc.__cause__
+        code_ = cause.code if isinstance(cause, ProviderError) else "MODEL_INVALID_OUTPUT" if isinstance(cause, ValueError) else exc.code
+        return ModelTestResult(ok=False, error_code=code_)
 
 
 # --- usage tracking -----------------------------------------------------------------

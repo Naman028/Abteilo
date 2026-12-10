@@ -146,10 +146,12 @@ def relationship_evidence(result) -> list[Evidence]:
 
 def _list_projects(ctx: ToolContext, _: NoArgs) -> list[Evidence]:
     projects = engineering.list_projects(ctx.conn, ctx.principal, ctx.department_id)
+    visible, params = engineering.visible_projects(ctx.principal)
     blocked = ctx.conn.execute(
         text("SELECT p.code, t.title FROM core.tasks t JOIN core.projects p ON p.id = t.project_id"
-             " WHERE p.department_id = :d AND t.status = 'blocked' ORDER BY p.code LIMIT 50"),
-        {"d": ctx.department_id},
+             " JOIN core.project_statuses s ON s.company_id = t.company_id AND s.project_id = t.project_id AND s.key = t.status"
+             f" WHERE p.department_id = :d AND s.category = 'blocked' AND {visible} ORDER BY p.code LIMIT 50"),
+        {**params, "d": ctx.department_id},
     ).all()
     lines = [f"{p.code} | {p.name} | status={p.status} | open_tasks={p.open_tasks} | blocked_tasks={p.blocked_tasks}"
              for p in projects]

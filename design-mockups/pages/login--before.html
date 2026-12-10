@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>login | Abteilo</title>
+  <link rel="icon" href="brand/mark.svg">
+  <link rel="stylesheet" href="styles.css?v=1214f">
+  <link rel="stylesheet" href="extra.css?v=1214f">
+  <script>/* A page transition the browser skips is not an error. Registered early, before the page is shown. */
+    for (const t of ["pageswap", "pagereveal"]) addEventListener(t, (e) => { const v = e.viewTransition; if (v) for (const p of [v.ready, v.finished, v.updateCallbackDone]) p?.catch(() => {}); });
+    addEventListener("unhandledrejection", (e) => { if (e.reason?.name === "InvalidStateError" && /Transition/.test(e.reason.message)) e.preventDefault(); });</script>
+</head>
+<body>
+  <div id="root">
+    <div class="login-wrap">
+      <div class="login-copy">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><svg class="mark" viewBox="0 0 64 64"><path class="leg left" d="M13 53 32 11"/><path class="leg right" d="M32 11 51 53"/><circle class="core" cx="32" cy="48" r="6"/></svg></span>Abteilo</div>
+        <h1 class="display">Connected work.<br>A calmer interface.</h1>
+        <p class="lede">Priorities, decisions and answers with their sources, in one place. Every answer uses only the company data you may open, and every decision stays with the person who holds the authority.</p>
+      </div>
+      <form class="card login form">
+        <h2>Sign in</h2>
+        <p class="sub">The department-aware AI workspace for your company.</p>
+        <label>Work email<input autocomplete="username" required="" type="email" value=""></label>
+        <label>Password<input autocomplete="current-password" required="" type="password" value=""></label>
+        <button class="primary">Sign in</button>
+        <p class="sub" style="font-size: 0.8rem;">Forgot your password? Ask your company owner or an administrator to set a new one for you.</p>
+        <p class="sub" style="font-size: 0.8rem;">Only a strictly necessary session cookie is used. No tracking.</p>
+      </form>
+    </div>
+  </div>
+  <script src="scroller.js?v=1214f"></script>
+  <script src="nav.js?v=1214f"></script>
+</body>
+</html>

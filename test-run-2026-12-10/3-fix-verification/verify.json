@@ -1,0 +1,38 @@
+[
+  {
+    "role": "finance",
+    "name": "FIX 1: budget left this quarter",
+    "loadedMs": 6295,
+    "ok": true,
+    "ms": 6295,
+    "detail": "answered in 6065 ms — The remaining budget for Engineering in 2026-Q4 is 49080.00 EUR. ✓ The remaining budget for Engineering in 2026-Q4 is 49080.00 EUR. E1 Sources E1 · Budget summary (live record, 10.12.2026) Qwen 2.5 7B (vLLM, local) · finance.budget_summary · 5.7 s Export answe",
+    "file": "001-finance-FIX_1_budget_left_this_quarter.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "FIX 3: upload a new PDF (rig D77)",
+    "loadedMs": 1746,
+    "ok": true,
+    "ms": 1746,
+    "detail": "",
+    "file": "002-eng-lead-FIX_3_upload_a_new_PDF_rig_D77_.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "FIX 3: ask about it straight away",
+    "loadedMs": 6169,
+    "ok": true,
+    "ms": 6169,
+    "detail": "index_status when asked: pending; answered in 6028 ms; \"Cannot determine\" shown: false — The temperature limit for the cooling loop of rig D55 is 41 degrees Celsius. Summary not verified ≈ The cooling loop for test rig D55 must stay below 41 degrees Celsius. — only a document says this; no live record confir",
+    "file": "003-eng-lead-FIX_3_ask_about_it_straight_away.png"
+  },
+  {
+    "role": "eng-lead",
+    "name": "FIX 4: new project's connections fill in by themselves",
+    "loadedMs": 15551,
+    "ok": true,
+    "ms": 15551,
+    "detail": "\"not in the graph yet\" shown first: true; panel filled in on its own after 15 s, no reload; errors: HTTP 404 /api/graph/project/af15787c-ea4d-4c9b-b1c4-b610cf9269a1/neighbourhood | console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "file": "004-eng-lead-FIX_4_new_project_s_connections_fill_in_by_themselves.png"
+  }
+]

@@ -35,14 +35,20 @@ class Settings(BaseSettings):
     assistant_max_in_flight: int = 2  # answers being generated at once, per person
     login_window_minutes: int = 15
 
-    # Model providers. URLs and keys are server configuration only; model
-    # profiles in the database can pick a provider but never a URL or key.
+    # Model providers. Local servers (Ollama, vLLM) are server configuration only. The external providers' keys can
+    # come from here or be entered by an admin in the console (stored encrypted with `secrets_key`); a key saved in
+    # the console wins over these variables for that company. See abteilo/ai/credentials.py and
+    # docs/MODEL_CONFIGURATION.md. Model profiles never carry a URL or key.
     ollama_url: str = "http://127.0.0.1:11434"
     vllm_url: str | None = None  # e.g. http://127.0.0.1:8001/v1 - a vLLM server in your own network (local provider)
     openai_compatible_url: str | None = None
     openai_compatible_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
+    # 32 random bytes, URL-safe base64 (python -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())").
+    # Encrypts API keys entered in the console. Unset: the console refuses to save keys.
+    secrets_key: SecretStr | None = None
     model_timeout_seconds: float = 120.0
+    discovery_timeout_seconds: float = 5.0  # asking a provider which models it offers
     # Bounded inference: at most this many model generations run at once (one local GPU); further requests
     # wait up to the queue time, then get MODEL_BUSY instead of piling up.
     max_concurrent_generations: int = 2

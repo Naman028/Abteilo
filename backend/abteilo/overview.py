@@ -115,10 +115,11 @@ def build_overview(conn: Connection, p: Principal) -> Overview:
     )).mappings().one()
     blocked = conn.execute(text(
         "SELECT p.code, p.name, d.name AS department_name,"
-        " coalesce(array_agg(t.title ORDER BY t.title) FILTER (WHERE t.status = 'blocked'), '{}') AS blocked_tasks"
+        " coalesce(array_agg(t.title ORDER BY t.title) FILTER (WHERE s.category = 'blocked'), '{}') AS blocked_tasks"
         " FROM core.projects p JOIN core.departments d ON d.company_id = p.company_id AND d.id = p.department_id"
         " LEFT JOIN core.tasks t ON t.company_id = p.company_id AND t.project_id = p.id"
-        " WHERE p.status = 'blocked' OR t.status = 'blocked'"
+        " LEFT JOIN core.project_statuses s ON s.company_id = t.company_id AND s.project_id = t.project_id AND s.key = t.status"
+        " WHERE p.status = 'blocked' OR s.category = 'blocked'"
         " GROUP BY p.code, p.name, d.name ORDER BY p.code LIMIT 20"
     )).mappings()
     pressure = conn.execute(text(
@@ -165,15 +166,26 @@ def build_overview(conn: Connection, p: Principal) -> Overview:
         departments=[DepartmentStatus(**d) for d in departments],
         ai=AiHealth(calls_7d=ai.calls, errors_7d=ai.errors, input_tokens_7d=ai.input_tokens,
                     output_tokens_7d=ai.output_tokens, enabled_models=ai.enabled_models,
-                    external_ai_enabled=bool(head.external_ai), ollama_reachable=_ollama_up()),
+                    external_ai_enabled=bool(head.external_ai), ollama_reachable=_local_up(conn)),
         activity_24h=[ActivityCount(**a) for a in activity],
         elevated_requests=elevated,
     )
 
 
-def _ollama_up() -> bool:
+def _local_up(conn: Connection) -> bool:
+    """Whether the local model servers the company's enabled profiles use answer (Ollama, vLLM, or both). With no
+    enabled local profile it reports Ollama, the default local server."""
+    settings = get_settings()
+    used = set(conn.execute(text("SELECT DISTINCT provider FROM core.model_profiles"
+                                 " WHERE enabled AND provider IN ('ollama', 'vllm')")).scalars()) or {"ollama"}
+    urls = {"ollama": f"{settings.ollama_url.rstrip('/')}/api/version",
+            "vllm": f"{settings.vllm_url.rstrip('/')}/models" if settings.vllm_url else None}
+    return all(urls[x] is not None and _answers(urls[x]) for x in used)
+
+
+def _answers(url: str) -> bool:
     try:
-        return httpx.get(f"{get_settings().ollama_url.rstrip('/')}/api/version", timeout=2).status_code == 200
+        return httpx.get(url, timeout=2).status_code == 200
     except httpx.HTTPError:
         return False
 

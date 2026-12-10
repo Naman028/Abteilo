@@ -1,0 +1,131 @@
+/* Sign-in. Left: giant department names drift past in outline; a spotlight follows the cursor and
+   lights them up; the A sits in front. Nothing about the company shows before sign-in. Right: the form.
+   Only transform, opacity and a mask position change, so the browser does the work cheaply. */
+body { overflow: hidden; }
+.gate { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(380px, 1fr); min-height: 100vh; }
+
+.stage { position: relative; overflow: hidden; background: radial-gradient(ellipse at 45% 50%, var(--accent-soft), transparent 60%), var(--bg); --mx: 50%; --my: 50%; }
+
+/* Kinetic type */
+.type { position: absolute; inset: -20% -10%; display: flex; flex-direction: column; justify-content: center; gap: 1.5vh; rotate: -9deg; pointer-events: none; }
+.row { display: flex; width: max-content; font-size: clamp(56px, 11vh, 132px); font-weight: 800; line-height: 1; letter-spacing: -.04em; white-space: nowrap; animation: slide var(--speed, 60s) linear infinite; will-change: transform; }
+.row.back { animation-direction: reverse; }
+.row span { display: inline-flex; align-items: center; gap: .3em; padding-right: .3em; }
+.row i { width: .28em; height: .28em; border-radius: 50%; flex: none; }
+@keyframes slide { to { transform: translateX(-50%); } }
+.base .row { color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--text) 16%, transparent); }
+.base .row i { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.lit { -webkit-mask-image: radial-gradient(circle 220px at var(--mx) var(--my), #000 0, transparent 100%); mask-image: radial-gradient(circle 220px at var(--mx) var(--my), #000 0, transparent 100%); }
+.lit .row { color: var(--accent); -webkit-text-stroke: 0; }
+.lit .row i { background: var(--accent); }
+
+/* The A */
+.hero { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.hero::before { content: ""; position: absolute; width: min(44vh, 40vw); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--bg) 70%, transparent) 30%, transparent 70%); }
+.key { position: relative; width: min(30vh, 26vw); overflow: visible; filter: drop-shadow(0 18px 40px rgb(0 0 0 / .45)); animation: float 6s ease-in-out infinite alternate; }
+@keyframes float { from { transform: translateY(-8px) rotate(-1deg); } to { transform: translateY(8px) rotate(1deg); } }
+.key path { fill: none; stroke-width: 11; stroke-linecap: round; }
+.key .track { stroke: url(#ink); }
+.key .fill { stroke: var(--text); stroke-dasharray: 100 100; stroke-dashoffset: 100; opacity: 0; transition: stroke-dashoffset 450ms cubic-bezier(.3, 1.2, .5, 1), opacity 200ms; }
+.key .point { fill: var(--text); transform-box: fill-box; transform-origin: center; animation: beat 2.4s ease-in-out infinite; }
+@keyframes beat { 50% { scale: 1.2; } }
+.key.ready .point { fill: var(--accent); filter: drop-shadow(0 0 8px var(--accent)); }
+
+/* Film grain: one static tile, no animation. */
+.grain { position: absolute; inset: 0; pointer-events: none; opacity: .07; mix-blend-mode: overlay; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+/* The form */
+.entry { display: grid; place-items: center; padding: 32px; background: var(--surface); border-left: 1px solid var(--border); }
+.entry form { width: min(360px, 100%); display: flex; flex-direction: column; gap: 16px; animation: rise 600ms 150ms cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes rise { from { transform: translateY(16px); } }
+.entry .brand { justify-content: flex-start; margin: 0 0 18px; padding: 0; font-size: 1.4rem; }
+.entry .brand-mark { width: 34px; height: 34px; }
+.entry h1 { margin: 0; font-size: 2.4rem; letter-spacing: -.04em; }
+.float { position: relative; display: block; margin: 0; }
+.float input { width: 100%; min-height: 56px; padding: 22px 14px 6px; transition: border-color 150ms, box-shadow 150ms; }
+.float input[name=password] { padding-right: 52px; }
+.float input:focus { box-shadow: 0 0 0 4px var(--accent-soft); }
+.float > span { position: absolute; left: 15px; top: 17px; color: var(--muted); pointer-events: none; transition: translate 150ms, scale 150ms; transform-origin: left top; }
+.float input:focus + span, .float input:not(:placeholder-shown) + span { translate: 0 -11px; scale: .75; }
+.float button { position: absolute; right: 8px; top: 10px; display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.float button:hover, .float button[aria-pressed=true] { color: var(--accent); }
+.float .slash { display: none; }
+.float button[aria-pressed=true] .slash { display: block; }
+.entry .go { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; font-size: 1rem; }
+.entry .go svg { transition: translate 200ms; }
+.entry .go:hover svg { translate: 4px 0; }
+.entry .fine { margin: 0; font-size: .8rem; }
+
+.veil { position: fixed; inset: 0; z-index: 50; background: var(--accent); clip-path: circle(0 at var(--cx, 50%) var(--cy, 50%)); pointer-events: none; transition: clip-path 650ms cubic-bezier(.7, 0, .3, 1); }
+.veil.open { clip-path: circle(150% at var(--cx, 50%) var(--cy, 50%)); }
+
+/* This page keeps moving even where the app's styles switch motion off for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .row { animation: slide var(--speed, 60s) linear infinite !important; }
+  .row.back { animation-direction: reverse !important; }
+  .key { animation: float 6s ease-in-out infinite alternate !important; }
+  .key .point { animation: beat 2.4s ease-in-out infinite !important; }
+  .entry form { animation: rise 600ms 150ms cubic-bezier(.2, .8, .2, 1) both !important; }
+  .key .fill { transition: stroke-dashoffset 450ms cubic-bezier(.3, 1.2, .5, 1), opacity 200ms !important; }
+  .float > span { transition: translate 150ms, scale 150ms !important; }
+  .entry .go svg { transition: translate 200ms !important; }
+  .veil { transition: clip-path 650ms cubic-bezier(.7, 0, .3, 1) !important; }
+}
+
+@media (max-width: 900px) {
+  body { overflow: auto; }
+  .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: 38vh auto; }
+  .row { font-size: 9vh; }
+  .key { width: 20vh; }
+  .entry { border-left: 0; border-top: 1px solid var(--border); padding: 28px 20px 72px; }
+  body:has(.gate) .all-screens { display: none; }
+}
+.stage { container-type: size; }
+
+/* ===== Refinements ===== */
+/* Depth: outer rows smaller and quieter, the middle row largest. Same rules for both layers. */
+.type { z-index: 0; transition: opacity 600ms ease; }
+.type .row:nth-child(1), .type .row:nth-child(5) { font-size: clamp(40px, 7.5vh, 92px); }
+.type .row:nth-child(3) { font-size: clamp(64px, 13vh, 156px); }
+.base .row:nth-child(1), .base .row:nth-child(5) { -webkit-text-stroke-color: color-mix(in srgb, var(--text) 9%, transparent); }
+.base .row:nth-child(3) { -webkit-text-stroke-color: color-mix(in srgb, var(--text) 22%, transparent); }
+.lit { -webkit-mask-image: radial-gradient(circle 280px at var(--mx) var(--my), #000 0, rgb(0 0 0 / .55) 45%, transparent 100%); mask-image: radial-gradient(circle 280px at var(--mx) var(--my), #000 0, rgb(0 0 0 / .55) 45%, transparent 100%); }
+
+/* Soft edges instead of text cut off at the panel border. */
+.stage::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(90deg, var(--bg) 0, transparent 12%, transparent 84%, var(--bg) 100%), linear-gradient(180deg, var(--bg) 0, transparent 16%, transparent 84%, var(--bg) 100%); }
+.hero { z-index: 2; }
+.grain { z-index: 4; }
+
+/* While you type, the background steps back. */
+.gate:has(.entry input:focus) .type { opacity: .5; }
+
+
+/* Errors and hints */
+.float.invalid input { border-color: var(--bad); }
+.float.invalid input:focus { box-shadow: 0 0 0 4px var(--bad-soft); }
+.entry .error { margin: -4px 0 0; color: var(--bad); font-size: .86rem; }
+.entry .hint { margin: -6px 0 0; color: var(--warn); font-size: .82rem; }
+.entry .error[hidden], .entry .hint[hidden] { display: none; }
+.shake { animation: shake 380ms cubic-bezier(.36, .07, .19, .97) both; }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+
+/* Light theme: lighter shadow under the A. */
+:root[data-theme="light"] .key { filter: drop-shadow(0 14px 30px rgb(40 40 90 / .18)); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .key { filter: drop-shadow(0 14px 30px rgb(40 40 90 / .18)); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .type { transition: opacity 600ms ease !important; }
+  .entry form.shake { animation: shake 380ms cubic-bezier(.36, .07, .19, .97) both !important; }
+}
+/* Light theme: the filled part of the A in accent, over a fainter track, so progress reads clearly. */
+:root[data-theme="light"] .key .track { stroke-opacity: .3; }
+:root[data-theme="light"] .key .fill { stroke: var(--accent); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .key .track { stroke-opacity: .3; }
+  :root:not([data-theme="dark"]) .key .fill { stroke: var(--accent); }
+}
+.entry .float[hidden] { display: none; }
+.code-step { display: flex; flex-direction: column; gap: 10px; }
+.code-step p { margin: 0; }
+.code-step input { letter-spacing: .3em; font-family: ui-monospace, Consolas, monospace; }

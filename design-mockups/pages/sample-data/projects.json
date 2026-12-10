@@ -1,0 +1,6 @@
+[
+  { "key": "A17", "name": "Line A retrofit", "owner": "Jonas Becker", "status": "blocked", "openTasks": 5, "due": "2027-01-05" },
+  { "key": "B04", "name": "Test bench automation", "owner": "Lena Weber", "status": "on track", "openTasks": 3, "due": "2026-12-18" },
+  { "key": "C09", "name": "Supplier portal", "owner": "Tim Schulz", "status": "blocked", "openTasks": 4, "due": "2027-01-20" },
+  { "key": "D02", "name": "Office move", "owner": "Sara Koch", "status": "done", "openTasks": 0, "due": "2026-11-30" }
+]

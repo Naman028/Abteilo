@@ -16,6 +16,7 @@ beyond what this validation allows. Every call is recorded in ai_runs (stage
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID, uuid4
@@ -143,7 +144,8 @@ def extract_version(company_id: UUID, version: dict) -> int:
     return created
 
 
-def extract_company(company_id: UUID, limit: int = VERSIONS_PER_RUN) -> ExtractionRun:
+def extract_company(company_id: UUID, limit: int = VERSIONS_PER_RUN,
+                    on_progress: Callable[[], None] | None = None) -> ExtractionRun:
     """Extract relationship candidates from up to ``limit`` current document versions of one company."""
     with transaction(company_id) as conn:
         versions = [dict(r) for r in conn.execute(text(
@@ -154,10 +156,19 @@ def extract_company(company_id: UUID, limit: int = VERSIONS_PER_RUN) -> Extracti
             " ORDER BY v.created_at LIMIT :n"), {"max": MAX_ATTEMPTS, "n": limit}).mappings()]
     done = failed = candidates = 0
     for version in versions:
+        if on_progress:
+            on_progress()          # the worker's heartbeat: one model call per version can take minutes
         try:
             created = extract_version(company_id, version)
         except AppError as exc:
             _record(company_id, version["id"], "failed", exc.code)
+            failed += 1
+            continue
+        except Exception:
+            # Anything else (a malformed model reply, a database refusal) fails this version only; recording it
+            # stops the same version from being picked first on every cycle.
+            log.exception('{"event":"graph_extraction_version_failed"}')
+            _record(company_id, version["id"], "failed", "EXTRACTION_FAILED")
             failed += 1
             continue
         _record(company_id, version["id"], "done", candidates=created)
@@ -166,7 +177,7 @@ def extract_company(company_id: UUID, limit: int = VERSIONS_PER_RUN) -> Extracti
     return ExtractionRun(done, failed, candidates)
 
 
-def extract_all() -> ExtractionRun:
+def extract_all(on_progress: Callable[[], None] | None = None) -> ExtractionRun:
     """Run extraction for every company when graph extraction is enabled."""
     if not get_settings().graph_extraction_enabled:
         return ExtractionRun()
@@ -174,6 +185,10 @@ def extract_all() -> ExtractionRun:
         companies = conn.execute(text("SELECT DISTINCT company_id FROM core.memberships")).scalars().all()
     total = ExtractionRun()
     for company_id in companies:
-        run = extract_company(company_id)
+        try:
+            run = extract_company(company_id, on_progress=on_progress)
+        except Exception:
+            log.exception('{"event":"graph_extraction_company_failed"}')   # the other companies still run
+            continue
         total = ExtractionRun(total.done + run.done, total.failed + run.failed, total.candidates + run.candidates)
     return total

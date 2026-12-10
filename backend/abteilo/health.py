@@ -16,6 +16,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy import Connection, text
 
+from abteilo.ai import credentials
 from abteilo.ai.providers import EXTERNAL_PROVIDERS
 from abteilo.authz import Principal
 from abteilo.config import get_settings
@@ -97,6 +98,7 @@ def _models(conn: Connection) -> Check:
     profiles = {r.code: r for r in conn.execute(text(
         "SELECT code, display_name, provider, enabled, fallback_code FROM core.model_profiles"))}
     reach: dict[str, bool] = {}
+    saved = credentials.saved_keys(conn)          # a key saved in the console counts as configured
 
     def usable(code: str) -> bool:
         prof = profiles[code]
@@ -106,8 +108,8 @@ def _models(conn: Connection) -> Check:
             reach[prof.provider] = (
                 _reachable(f"{settings.ollama_url.rstrip('/')}/api/tags") if prof.provider == "ollama"
                 else bool(settings.vllm_url) and _reachable(f"{settings.vllm_url.rstrip('/')}/models") if prof.provider == "vllm"
-                else external_ok and (settings.anthropic_api_key is not None if prof.provider == "anthropic"
-                                      else bool(settings.openai_compatible_url)) if prof.provider in EXTERNAL_PROVIDERS
+                else external_ok and (prof.provider in saved or credentials.environment_has(prof.provider))
+                if prof.provider in EXTERNAL_PROVIDERS
                 else True)                                                                  # scripted (tests)
         return reach[prof.provider]
 
@@ -126,8 +128,10 @@ def _models(conn: Connection) -> Check:
         else:
             worst = "critical"
             notes.append(f"No model can answer work routed to {profiles[code].display_name}.")
+    # A person stopping an answer (CLIENT_CANCELLED) is not a model failure, so it counts on neither side.
     failed, total = conn.execute(text("SELECT count(*) FILTER (WHERE status <> 'ok'), count(*) FROM core.ai_runs"
-                                      " WHERE created_at > now() - interval '1 hour'")).one()
+                                      " WHERE created_at > now() - interval '1 hour'"
+                                      " AND error_code IS DISTINCT FROM 'CLIENT_CANCELLED'")).one()
     if total >= 5 and failed / total >= 0.2:
         worst = max(worst, "warning", key=_RANK.get)
         notes.append(f"{failed} of {total} model calls failed in the last hour.")

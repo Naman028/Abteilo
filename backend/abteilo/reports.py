@@ -261,6 +261,7 @@ def generate(p: Principal, ws: orchestrator.Workspace, request: str, fmt: Report
     notes = [f"The written narrative is based on the first {len(evidence)} of {len(evidence) + unfitted} evidence "
              "items; the tables list every record in scope."] if unfitted else []
     narrative: Narrative | None = None
+    used: list[gateway.Profile] = []
     if evidence:
         yield "stage", "writing"
         chunks = gateway.stream(p, profile, output_model=Narrative, schema=NARRATIVE_SCHEMA,
@@ -268,7 +269,7 @@ def generate(p: Principal, ws: orchestrator.Workspace, request: str, fmt: Report
                                 messages=[orchestrator.ChatMessage("user", f"Request: {request}\n\n<evidence>\n"
                                                                            f"{_evidence_block(evidence)}\n</evidence>")],
                                 stage="report", task_class=task_class, department_id=ws.department_id,
-                                conversation_id=conversation_id)
+                                conversation_id=conversation_id, answered=used)
         try:
             for n, item in enumerate(chunks):
                 if cancel.is_set():
@@ -279,7 +280,7 @@ def generate(p: Principal, ws: orchestrator.Workspace, request: str, fmt: Report
                     # The HTTP layer learns of a disconnect only when it sends; without these events a Stop during
                     # writing went unnoticed until the model had finished (found in browser acceptance, 2026-10-23).
                     yield "progress", {"chunks": n}
-        except gateway.ModelUnavailable:
+        except (gateway.ModelUnavailable, gateway.ModelBusy):
             notes.append("The AI narrative could not be written; the report contains the records only.")
         finally:
             chunks.close()
@@ -328,12 +329,13 @@ def generate(p: Principal, ws: orchestrator.Workspace, request: str, fmt: Report
         sections=sections, next_steps=next_steps, left_out=left_out,
         sources=[Source(id=eid, title=e.title, kind=e.kind, as_of=e.as_of, source_type=e.source_type,
                         source_id=e.source_id) for eid, e in evidence.items()],
-        model=profile.display_name if narrative else None, verifier_version=VERIFIER_VERSION)
+        model=used[-1].display_name if narrative and used else None, verifier_version=VERIFIER_VERSION)
     result = orchestrator.AssistantResult(
         summary=summary, summary_status=summary_status, summary_reason=summary_reason, claims=claims, evidence=views,
         status=reply_status(claims, len(evidence)) if claims else "verified",
         outcome="answered" if report.complete else "partial", missing=report.limitations, degradations=[],
-        follow_up=None, model_profile=profile.display_name, tools_used=collected.sources_used,
+        follow_up=None, model_profile=(used[-1] if used else profile).display_name,
+        answered_by=orchestrator.answered_by(profile, used), tools_used=collected.sources_used,
         report=orchestrator.ReportRef(id=uuid4(), title=report.title, kind=kind, complete=report.complete, format=fmt,
                                       expires_at=now + timedelta(days=days)))
     result._document = report

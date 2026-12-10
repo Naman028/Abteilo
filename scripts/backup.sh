@@ -142,6 +142,10 @@ tick() {
   controlled || { daily; return; }
   sql "INSERT INTO core.backup_runner VALUES (true, now()) ON CONFLICT (singleton) DO UPDATE SET last_seen_at = now()"
   local claimed outcome
+  # A request is claimed and finished within one round, and there is one runner, so a request still 'running'
+  # here was left by a round that died (runner killed, machine restarted). Close it as failed: left open, the
+  # one-open-request index would refuse every later "Back up now".
+  sql "UPDATE core.backup_requests SET status = 'failed', finished_at = now() WHERE status = 'running'" >/dev/null
   claimed="$(sql "UPDATE core.backup_requests SET status = 'running' WHERE status = 'pending' RETURNING id")"
   if [ -n "$claimed" ]; then
     if backup_now manual; then outcome=done; else outcome=failed; fi

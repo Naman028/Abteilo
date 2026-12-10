@@ -30,7 +30,9 @@ models by default.
     each one.
   - **People & roles:** add people, edit them, reset passwords, disable accounts,
     assign or revoke department roles.
-  - **AI models:** add, edit, test and route models per department.
+  - **AI models:** add API keys for Claude or GPT (write-only, encrypted), see the models each
+    provider offers, and add, edit, test and route model profiles per department. See
+    [Model configuration](docs/MODEL_CONFIGURATION.md).
   - **Also:** an AI briefing, AI usage per department, a data inventory with
     retention, an audit log with CSV export, and company settings.
   - **Elevated roles** (owner, security admin) always need an owner's approval.
@@ -49,7 +51,8 @@ models by default.
   tools and data, not by model weights. Other profiles (Qwen 2.5 Coder 7B, Llama 3.2) can
   be routed to a department explicitly. A hosted provider (Claude, or an OpenAI-compatible
   API) can be added for a department only after the owner opts in; there is never a
-  silent fallback to it.
+  silent fallback to it. Routing points at model profiles, never at model names, so moving
+  to a newer model is one profile edit.
 
 ## Stack
 
@@ -176,6 +179,7 @@ switched at the bottom of the left menu.
 - [Architecture](docs/ARCHITECTURE.md): components, data planes, request flow, extending
 - [Privacy and GDPR](docs/PRIVACY_AND_GDPR.md): GDPR, BDSG, BetrVG, AI Act mapping
 - [Reports](docs/REPORTS.md): AI-authored PDF/Word reports and answer exports
+- [Model configuration](docs/MODEL_CONFIGURATION.md): providers, API keys, model discovery and profiles
 
 ## Limits
 

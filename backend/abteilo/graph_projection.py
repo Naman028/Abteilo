@@ -37,11 +37,13 @@ _ENTITY_SQL = {
     "project": """
         SELECT p.id, p.code || ' ' || p.name, p.status, p.department_id, 'projects', p.department_id, NULL::uuid,
                p.status <> 'archived' AND d.status = 'active'
-        FROM core.projects p JOIN core.departments d ON d.id = p.department_id""",
+        FROM core.projects p JOIN core.departments d ON d.id = p.department_id
+        WHERE p.access <> 'private'""",
     "task": """
         SELECT t.id, t.title, t.status, p.department_id, 'projects', p.department_id, NULL::uuid,
                p.status <> 'archived' AND d.status = 'active'
-        FROM core.tasks t JOIN core.projects p ON p.id = t.project_id JOIN core.departments d ON d.id = p.department_id""",
+        FROM core.tasks t JOIN core.projects p ON p.id = t.project_id JOIN core.departments d ON d.id = p.department_id
+        WHERE p.access <> 'private'""",
     "person": """
         SELECT u.id, u.display_name, m.status, NULL::uuid, 'company', NULL::uuid, NULL::uuid,
                m.status = 'active' AND u.status = 'active'
