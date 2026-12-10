@@ -1,5 +1,93 @@
-import { KeyboardEvent, ReactNode, useRef } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+
+const TONE: Record<string, string> = {
+  approved: "green", done: "green", active: "green", complete: "green", indexed: "green", searchable: "green",
+  submitted: "amber", proposed: "amber", blocked: "amber", pending: "amber", in_progress: "purple", planned: "purple",
+  todo: "", rejected: "red", revoked: "red", cancelled: "", archived: "", failed: "red",
+};
+const LABEL: Record<string, string> = {
+  submitted: "Pending review", proposed: "Pending approval", in_progress: "In progress", todo: "To do", done: "Done",
+};
+
+/** A status as colour **and** text, with a dot (never colour alone). */
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
+  const tone = TONE[status] ?? "";
+  const text = label ?? LABEL[status] ?? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+  return <span className={`status ${tone}`}><span className="dot" aria-hidden="true" />{text}</span>;
+}
+
+/** Side panel over the page. Escape and the backdrop close it; focus moves in and returns afterwards. */
+export function Drawer({ title, sub, onClose, children, footer, wide }: {
+  title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>("button, a[href], input, select, textarea")?.focus();
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); back?.focus?.(); };
+  }, [onClose]);
+  return (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section ref={ref} className={`drawer${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
+        <header className="drawer-head">
+          <div><h2>{title}</h2>{sub && <p className="sub">{sub}</p>}</div>
+          <button type="button" className="icon-btn" aria-label="Close panel" onClick={onClose}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+          </button>
+        </header>
+        <div className="drawer-body">{children}</div>
+        {footer && <footer className="drawer-foot">{footer}</footer>}
+      </section>
+    </div>
+  );
+}
+
+/** Client-side paging for lists that are already bounded by the API. */
+export function usePager<T>(rows: T[], size = 8) {
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const current = Math.min(page, pages);
+  const start = (current - 1) * size;
+  return {
+    slice: rows.slice(start, start + size),
+    pager: rows.length > size ? (
+      <div className="pagination">
+        <span className="sub">{start + 1}–{Math.min(start + size, rows.length)} of {rows.length}</span>
+        <div className="row">
+          <button className="small" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button>
+          {Array.from({ length: pages }, (_, i) => (
+            <button key={i} className={`small${current === i + 1 ? " current" : ""}`} aria-current={current === i + 1 ? "page" : undefined}
+                    aria-label={`Page ${i + 1}`} onClick={() => setPage(i + 1)}>{i + 1}</button>
+          ))}
+          <button className="small" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button>
+        </div>
+      </div>
+    ) : null,
+  };
+}
+
+export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="empty-box">
+      <h2>{title}</h2>
+      {children && <p className="sub">{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+/** Marks a page whose feature is planned: what it will do, and that the preview below is sample data. */
+export function PlannedBanner({ children }: { children: ReactNode }) {
+  return (
+    <div className="planned-banner" role="note">
+      <span className="status purple"><span className="dot" aria-hidden="true" />Planned</span>
+      <span>{children} The preview below uses <strong>sample data</strong>; nothing here is saved or sent.</span>
+    </div>
+  );
+}
 
 /** Breadcrumb + title + description, the start of every routed page. */
 export function PageHeader({ crumbs, title, description, meta, actions }: {
@@ -83,6 +171,10 @@ export function DecisionButtons({ busy, onDecide }: { busy: boolean; onDecide: (
     </div>
   );
 }
+
+/** Two-letter initials for an avatar. */
+export const initials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 
 const MARKS: Record<string, string> = { engineering: "EN", finance: "FI", human_resources: "HR", it_security: "IT" };
 

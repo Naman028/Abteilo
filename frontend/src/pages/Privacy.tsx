@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { api, when } from "../api";
+import { TwoStepCard } from "../components/TwoStep";
 import { PageHeader } from "../components/ui";
 import { useAction, useLoad, useMe } from "../hooks";
 import type { Conversation } from "../types";
@@ -18,7 +19,7 @@ export default function Privacy() {
 
   return (
     <div className="stack">
-      <PageHeader crumbs={[{ label: "Home", to: "/" }, { label: "Account & privacy" }]} title="Account & privacy"
+      <PageHeader crumbs={[{ label: "Today", to: "/" }, { label: "Account & privacy" }]} title="Account & privacy"
                   description="Your password, and your rights under the GDPR: see, export and delete your data."
                   actions={<a className="btn" href="/api/me/export">Download my data (JSON)</a>} />
       <div className="notice">
@@ -27,6 +28,7 @@ export default function Privacy() {
         kept because the company must retain business records; they are not deleted with your chats.
       </div>
       <ChangePassword />
+      <TwoStepCard />
       <div className="card">
         <div className="row">
           <h2 className="spacer">Your chats</h2>

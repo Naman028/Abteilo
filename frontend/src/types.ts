@@ -68,6 +68,62 @@ export interface PurchaseRequest {
   decision_note: string | null;
   created_at: string;
   decided_at: string | null;
+  /** Set once an approved request is revoked; the original approval stays. */
+  revoked_by_name?: string | null;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+  /** The approved request this one replaces, and the request that replaces this one. */
+  supersedes_id?: string | null;
+  supersedes_title?: string | null;
+  superseded_by_id?: string | null;
+  /** Set when the request follows a purchase-review workflow: the stage it is waiting at. */
+  workflow_status?: string | null;
+  stage_name?: string | null;
+  stage_approver?: Approver | null;
+  stage_index?: number | null;
+  stage_count?: number | null;
+}
+
+export type Approver = "finance" | "department_lead" | "owner";
+
+export interface WorkflowStage {
+  name: string;
+  approver: Approver;
+  min_amount_cents: number | null;
+}
+
+export interface WorkflowVersion {
+  id: string;
+  version: number;
+  status: "draft" | "published" | "retired";
+  definition: { stages: WorkflowStage[] };
+  notes: string;
+  created_at: string;
+  published_at: string | null;
+  published_by_name: string | null;
+}
+
+export interface PurchaseWorkflow {
+  name: string;
+  published: WorkflowVersion | null;
+  draft: WorkflowVersion | null;
+  history: WorkflowVersion[];
+}
+
+export interface WorkflowRun {
+  id: string;
+  purchase_request_id: string;
+  title: string;
+  amount_cents: number;
+  department_name: string;
+  requester_name: string;
+  version: number;
+  stages: WorkflowStage[];
+  current_stage: number;
+  status: "running" | "approved" | "rejected" | "cancelled";
+  started_at: string;
+  finished_at: string | null;
+  events: { stage: number; action: string; actor_name: string; note: string | null; occurred_at: string }[];
 }
 
 export interface LeaveRequest {
@@ -125,6 +181,8 @@ export interface DocumentView {
   current_version: number;
   updated_at: string;
   index_status: "pending" | "indexed" | "failed";
+  /** Set when the current version came from a PDF or Word file; the original can be downloaded. */
+  original_file_name?: string | null;
 }
 
 export interface SearchHit {

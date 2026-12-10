@@ -1,5 +1,5 @@
 import { api, euro, when } from "../../api";
-import { useAction, useLoad } from "../../hooks";
+import { hasCompany, useAction, useLoad, useMe } from "../../hooks";
 import { DecisionButtons, Stat, type Decision } from "../../components/ui";
 import type { AccessRequest } from "../../types";
 
@@ -18,7 +18,39 @@ interface Overview {
   elevated_requests: AccessRequest[];
 }
 
+interface Health { status: "ok" | "warning" | "critical"; checks: { name: string; status: "ok" | "warning" | "critical"; message: string }[] }
+
+const HEALTH_TONE = { ok: "ok", warning: "warn", critical: "bad" } as const;
+
+/** Is everything running? One line per part of the system, saying what a problem means for people. */
+function SystemHealth() {
+  const health = useLoad<Health>("/api/admin/health");
+  const h = health.data;
+  if (!h) return null;
+  return (
+    <div className="card">
+      <div className="section-head">
+        <h2>System health</h2>
+        <span className={`badge ${HEALTH_TONE[h.status]}`}>{h.status === "ok" ? "all working" : h.status === "warning" ? "needs attention" : "action needed"}</span>
+      </div>
+      <table>
+        <tbody>
+          {h.checks.map((c) => (
+            <tr key={c.name}>
+              <td style={{ width: 170 }}><strong>{c.name}</strong></td>
+              <td style={{ width: 90 }}><span className={`badge ${HEALTH_TONE[c.status]}`}>{c.status}</span></td>
+              <td>{c.message}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button className="small" style={{ marginTop: 8 }} onClick={health.reload}>Check again</button>
+    </div>
+  );
+}
+
 export default function OverviewTab({ go }: { go: (tab: string) => void }) {
+  const { me } = useMe();
   const overview = useLoad<Overview>("/api/admin/overview");
   const { busy, error, run } = useAction();
   const o = overview.data;
@@ -32,6 +64,7 @@ export default function OverviewTab({ go }: { go: (tab: string) => void }) {
 
   return (
     <div className="stack">
+      {hasCompany(me, "company.settings.manage") && <SystemHealth />}
       <div className="card">
         <div className="section-head">
           <h2>Needs your decision</h2>

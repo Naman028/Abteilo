@@ -102,6 +102,7 @@ export function DataRetention() {
               if (r) { setResult(`Re-queued ${r.requeued} document versions for indexing.`); data.reload(); }
             }}>Retry failed indexing</button>
           </div>
+          <Backups />
           <KnowledgeGraph />
           <div className="card">
             <h2>Chat retention</h2>
@@ -190,13 +191,14 @@ export function AuditLog() {
 }
 
 // --- Settings ----------------------------------------------------------------------------
-interface SettingsView { company_name: string; timezone: string; chat_retention_days: 30 | 60 | null; external_ai_enabled: boolean; external_ai_confirmed_at: string | null }
+interface SettingsView { company_name: string; timezone: string; chat_retention_days: 30 | 60 | null; external_ai_enabled: boolean; external_ai_confirmed_at: string | null; require_mfa: boolean }
 
 export function Settings() {
   const settings = useLoad<SettingsView>("/api/admin/settings");
   const [retention, setRetention] = useState<string>("keep");
   const [external, setExternal] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [requireMfa, setRequireMfa] = useState(false);
   const [saved, setSaved] = useState(false);
   const { busy, error, run } = useAction();
 
@@ -204,6 +206,7 @@ export function Settings() {
     if (settings.data) {
       setRetention(settings.data.chat_retention_days ? String(settings.data.chat_retention_days) : "keep");
       setExternal(settings.data.external_ai_enabled);
+      setRequireMfa(settings.data.require_mfa);
     }
   }, [settings.data]);
 
@@ -211,7 +214,7 @@ export function Settings() {
     e.preventDefault();
     setSaved(false);
     const body = { chat_retention_days: retention === "keep" ? null : Number(retention), external_ai_enabled: external,
-                   confirm_processing_agreement: confirm };
+                   confirm_processing_agreement: confirm, require_mfa: requireMfa };
     if (await run(() => api.put("/api/admin/settings", body))) { setSaved(true); settings.reload(); }
   };
 
@@ -238,6 +241,10 @@ export function Settings() {
           exist for the configured provider, and employees have been informed.
         </label>
       )}
+      <label style={{ flexDirection: "row", alignItems: "center", gap: 8, color: "var(--text)" }}>
+        <input type="checkbox" checked={requireMfa} onChange={(e) => setRequireMfa(e.target.checked)} style={{ width: "auto" }} />
+        Require two-step sign-in (authenticator app) for everyone. People without it set it up at their next sign-in.
+      </label>
       {settings.data?.external_ai_confirmed_at && <p className="sub">External AI confirmed on {day(settings.data.external_ai_confirmed_at)}.</p>}
       <p className="sub">Local open-source models run on your own hardware and are always allowed. Business records are never deleted by these settings.</p>
       <button className="primary" disabled={busy}>Save settings</button>
@@ -267,5 +274,74 @@ function CompanyProfile({ name, timezone, onSaved }: { name: string; timezone: s
       {saved && <div className="notice">Saved.</div>}
       {error && <div className="error">{error}</div>}
     </form>
+  );
+}
+
+interface BackupStatus {
+  mode: "automatic" | "manual"; runner_last_seen_at: string | null; runner_active: boolean;
+  open_request: "pending" | "running" | null; open_requested_at: string | null;
+  runs: { started_at: string; finished_at: string; trigger: string; status: "ok" | "failed"; file_name: string | null;
+          size_bytes: number | null; verified_at: string | null }[];
+}
+
+const TRIGGER_LABEL: Record<string, string> = { automatic: "Daily", manual: "Back up now", pre_migration: "Before an update" };
+
+/** Encrypted database backups: the owner chooses automatic or manual, can back up now, and sees every backup. */
+function Backups() {
+  const status = useLoad<BackupStatus>("/api/admin/backups");
+  const { busy, error, run } = useAction();
+  const s = status.data;
+  useEffect(() => {                       // follow a waiting backup until the runner has finished it
+    if (!s?.open_request) return;
+    const t = setTimeout(status.reload, 5000);
+    return () => clearTimeout(t);
+  }, [s]);  // eslint-disable-line react-hooks/exhaustive-deps -- reload is stable; re-arm per new status
+  if (!s) return null;
+  const setMode = (mode: string) => run(() => api.put("/api/admin/backups/mode", { mode })).then(status.reload);
+  const last = s.runs.find((r) => r.status === "ok");
+  return (
+    <div className="card">
+      <h2>Backups</h2>
+      <p>Every backup is encrypted (AES-256) and kept outside the database's own disk. A backup is also taken before every
+        update of the database structure, whatever you choose here.</p>
+      <div className="row" role="radiogroup" aria-label="Backup mode">
+        {(["automatic", "manual"] as const).map((m) => (
+          <label key={m} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <input type="radio" name="backup-mode" style={{ width: "auto", margin: 0 }} checked={s.mode === m} disabled={busy}
+                   onChange={() => setMode(m)} />
+            {m === "automatic" ? "Automatic: one backup every day" : "Manual: only when I press Back up now"}
+          </label>
+        ))}
+      </div>
+      {!s.runner_active && (
+        <div className="error" style={{ marginTop: 10 }}>
+          The backup runner is not running{s.runner_last_seen_at ? ` (last seen ${when(s.runner_last_seen_at)})` : ""}, so no
+          backups are being taken. It starts with the application (scripts/dev.ps1, or the backup service when hosted).
+        </div>
+      )}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="primary" disabled={busy || s.open_request !== null}
+                onClick={() => run(() => api.post("/api/admin/backups/run")).then(status.reload)}>
+          {s.open_request === "running" ? "Backing up…" : s.open_request === "pending" ? "Waiting for the runner…" : "Back up now"}
+        </button>
+        <span className="sub">Last backup: {last ? `${when(last.finished_at)}${last.verified_at ? ", restore-verified" : ""}` : "none yet"}</span>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {s.runs.length > 0 && (
+        <table style={{ marginTop: 12 }}>
+          <thead><tr><th>When</th><th>Type</th><th>Result</th><th className="num">Size</th><th>Restore check</th></tr></thead>
+          <tbody>
+            {s.runs.map((r) => (
+              <tr key={r.finished_at + r.trigger}>
+                <td>{when(r.finished_at)}</td><td>{TRIGGER_LABEL[r.trigger] ?? r.trigger}</td>
+                <td><span className={`badge ${r.status === "ok" ? "ok" : "bad"}`}>{r.status === "ok" ? "ok" : "failed"}</span></td>
+                <td className="num">{r.size_bytes != null ? `${Math.max(1, Math.round(r.size_bytes / 1024))} KB` : ""}</td>
+                <td>{r.verified_at ? `verified ${when(r.verified_at)}` : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

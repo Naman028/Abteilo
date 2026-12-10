@@ -40,7 +40,7 @@ export default function WorkspacePage() {
 
   return (
     <div>
-      <PageHeader crumbs={[{ label: "Home", to: "/" }, { label: "Departments" }, { label: ws.name }]} title={ws.name}
+      <PageHeader crumbs={[{ label: "Today", to: "/" }, { label: "Departments" }, { label: ws.name }]} title={ws.name}
                   description={DEPARTMENT_PURPOSE[ws.template] ?? DEPARTMENT_PURPOSE.custom}
                   meta={`Your roles here grant ${ws.permissions.length} permission${ws.permissions.length === 1 ? "" : "s"}.`} />
       <Tabs id="ws" tabs={tabs.filter(([, , show]) => show).map(([key, label]) => [key, label])} active={tab} onChange={setTab} />
