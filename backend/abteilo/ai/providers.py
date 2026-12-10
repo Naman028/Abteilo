@@ -141,6 +141,83 @@ class OllamaProvider:
         raise ProviderError("MODEL_STREAM_INTERRUPTED")  # the stream ended without its final message
 
 
+def _vllm_request(model, system, messages, schema, max_tokens, temperature, stream: bool) -> dict:
+    body = {
+        "model": model,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        # Structured output: the server constrains generation to the schema, as Ollama's `format` does.
+        "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}},
+        "messages": [{"role": "system", "content": system}] + [{"role": m.role, "content": m.content} for m in messages],
+    }
+    if stream:
+        body |= {"stream": True, "stream_options": {"include_usage": True}}
+    return body
+
+
+class VllmProvider:
+    """Open-source models served by vLLM inside your own network (local, not external). vLLM batches many requests
+    on one GPU, so concurrent users wait far less than with one-at-a-time serving. Speaks the OpenAI chat API."""
+
+    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature):
+        settings = get_settings()
+        if not settings.vllm_url:
+            raise ProviderError("PROVIDER_NOT_CONFIGURED")
+        start = time.monotonic()
+        try:
+            response = httpx.post(f"{settings.vllm_url.rstrip('/')}/chat/completions",
+                                  json=_vllm_request(model, system, messages, schema, max_tokens, temperature, False),
+                                  timeout=settings.model_timeout_seconds)
+        except httpx.TimeoutException as exc:
+            raise ProviderError("MODEL_TIMEOUT") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError("MODEL_UNAVAILABLE") from exc
+        if response.status_code == 404:
+            raise ProviderError("MODEL_NOT_INSTALLED")
+        if response.status_code != 200:
+            raise ProviderError("MODEL_UNAVAILABLE")
+        body = response.json()
+        usage = body.get("usage") or {}
+        return Completion(((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "",
+                          int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0), _elapsed_ms(start))
+
+    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature):
+        settings = get_settings()
+        if not settings.vllm_url:
+            raise ProviderError("PROVIDER_NOT_CONFIGURED")
+        start = time.monotonic()
+        parts: list[str] = []
+        usage: dict = {}
+        try:
+            with httpx.stream("POST", f"{settings.vllm_url.rstrip('/')}/chat/completions",
+                              json=_vllm_request(model, system, messages, schema, max_tokens, temperature, True),
+                              timeout=settings.model_timeout_seconds) as response:
+                if response.status_code == 404:
+                    raise ProviderError("MODEL_NOT_INSTALLED")
+                if response.status_code != 200:
+                    raise ProviderError("MODEL_UNAVAILABLE")
+                for line in response.iter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data = line[6:]
+                    if data == "[DONE]":
+                        yield Completion("".join(parts), int(usage.get("prompt_tokens") or 0),
+                                         int(usage.get("completion_tokens") or 0), _elapsed_ms(start))
+                        return
+                    chunk = json.loads(data)
+                    usage = chunk.get("usage") or usage
+                    for choice in chunk.get("choices") or []:
+                        piece = (choice.get("delta") or {}).get("content") or ""
+                        if piece:
+                            parts.append(piece)
+                            yield piece
+        except httpx.TimeoutException as exc:
+            raise ProviderError("MODEL_TIMEOUT") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderError("MODEL_STREAM_INTERRUPTED") from exc
+        raise ProviderError("MODEL_STREAM_INTERRUPTED")  # the stream ended without [DONE]
+
+
 class OpenAICompatibleProvider:
     """Any OpenAI-compatible chat endpoint (e.g. a free tier of a hosted open-model API)."""
 
@@ -248,6 +325,7 @@ class ScriptedProvider:
 
 PROVIDERS: dict[str, ModelProvider] = {
     "ollama": OllamaProvider(),
+    "vllm": VllmProvider(),
     "openai_compatible": OpenAICompatibleProvider(),
     "anthropic": AnthropicProvider(),
     "scripted": ScriptedProvider(),

@@ -1,12 +1,17 @@
-"""Model gateway: route -> profile -> policy check -> provider -> validated JSON.
+"""Model gateway: route -> profile (+ fallbacks) -> policy check -> provider -> validated JSON.
 
 Every call is recorded in core.ai_runs with metadata only (no prompt or answer
 content). External providers are refused unless the owner has enabled external
 AI for the company.
+
+Fallback: a profile may name another profile to use while it is unavailable (down, not installed, overloaded,
+not configured). The chain is at most MAX_CHAIN long; a model that just failed is skipped for DOWN_SECONDS, so
+people do not each wait for its timeout. Every attempt is recorded, so the owner sees which model answered.
 """
 
 import json
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,6 +22,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import Connection, text
 
+from abteilo import health
 from abteilo.ai.providers import EXTERNAL_PROVIDERS, PROVIDERS, ChatMessage, Completion, ProviderError
 from abteilo.authz import Principal
 from abteilo.config import get_settings
@@ -50,6 +56,19 @@ def _generation_slot():
         _slots().release()
 
 
+# Failures where another model may well succeed. Refusals and invalid output are answers, not outages.
+FALLBACK_CODES = frozenset({"MODEL_UNAVAILABLE", "MODEL_TIMEOUT", "MODEL_NOT_INSTALLED", "PROVIDER_NOT_CONFIGURED",
+                            "MODEL_RATE_LIMITED", "MODEL_STREAM_INTERRUPTED"})
+MAX_CHAIN = 3
+DOWN_SECONDS = 30.0
+# shortcut: remembered per API process, so each process probes a failed model once; share it if this scales out.
+_down_until: dict[tuple[UUID, str], float] = {}
+
+
+class _ProviderDown(ModelUnavailable):
+    """A provider outage that the next profile in the chain may cover."""
+
+
 class ExternalAiDisabled(AppError):
     status_code, code, message = 409, "EXTERNAL_AI_DISABLED", "This model uses an external provider, which is disabled for your company."
 
@@ -62,13 +81,27 @@ class Profile:
     model_name: str
     max_output_tokens: int
     temperature: float
+    fallback: "Profile | None" = None
+
+
+_PROFILE_SQL = ("SELECT code, display_name, provider, model_name, max_output_tokens, temperature, enabled, fallback_code"
+                " FROM core.model_profiles WHERE code = :c")
+
+
+def _usable(conn: Connection, row) -> bool:
+    if not row.enabled:
+        return False
+    if row.provider in EXTERNAL_PROVIDERS and not conn.execute(text("SELECT external_ai_enabled FROM core.company_settings")).scalar():
+        return False
+    return not (row.provider == "scripted" and get_settings().environment not in ("development", "test"))
 
 
 def resolve_profile(conn: Connection, department_id: UUID | None, task_class: str) -> Profile:
-    """Department route first, then the company default route."""
+    """Department route first, then the company default route; then its fallbacks that may be used here."""
     row = conn.execute(
         text(
-            "SELECT mp.code, mp.display_name, mp.provider, mp.model_name, mp.max_output_tokens, mp.temperature, mp.enabled"
+            "SELECT mp.code, mp.display_name, mp.provider, mp.model_name, mp.max_output_tokens, mp.temperature, mp.enabled,"
+            " mp.fallback_code"
             " FROM core.model_routes r JOIN core.model_profiles mp ON mp.company_id = r.company_id AND mp.code = r.profile_code"
             " WHERE r.task_class = :t AND (r.department_id = :d OR r.department_id IS NULL)"
             " ORDER BY r.department_id IS NULL LIMIT 1"
@@ -77,13 +110,35 @@ def resolve_profile(conn: Connection, department_id: UUID | None, task_class: st
     ).first()
     if row is None or not row.enabled:
         raise ModelUnavailable("No enabled model is routed for this work. Ask the owner to configure one.")
-    if row.provider in EXTERNAL_PROVIDERS:
-        allowed = conn.execute(text("SELECT external_ai_enabled FROM core.company_settings")).scalar()
-        if not allowed:
-            raise ExternalAiDisabled()
-    if row.provider == "scripted" and get_settings().environment not in ("development", "test"):
-        raise ModelUnavailable()
-    return Profile(row.code, row.display_name, row.provider, row.model_name, row.max_output_tokens, float(row.temperature))
+    if not _usable(conn, row):
+        raise ExternalAiDisabled() if row.provider in EXTERNAL_PROVIDERS else ModelUnavailable()
+    rows, code = [row], row.fallback_code
+    while code and len(rows) < MAX_CHAIN and code not in {r.code for r in rows}:
+        nxt = conn.execute(text(_PROFILE_SQL), {"c": code}).first()
+        if nxt is None:
+            break
+        if _usable(conn, nxt):       # a disabled or not-allowed fallback is passed over, never used
+            rows.append(nxt)
+        code = nxt.fallback_code
+    profile = None
+    for r in reversed(rows):
+        profile = Profile(r.code, r.display_name, r.provider, r.model_name, r.max_output_tokens, float(r.temperature),
+                          profile)
+    return profile
+
+
+def _attempts(p: Principal, profile: Profile) -> list[Profile]:
+    """The chain in order, without models that failed in the last DOWN_SECONDS (all of them if every one did)."""
+    chain = []
+    while profile is not None:
+        chain.append(profile)
+        profile = profile.fallback
+    now = time.monotonic()
+    return [x for x in chain if _down_until.get((p.company_id, x.code), 0) <= now] or chain
+
+
+def _mark_down(p: Principal, profile: Profile) -> None:
+    _down_until[(p.company_id, profile.code)] = time.monotonic() + DOWN_SECONDS
 
 
 def complete(
@@ -100,7 +155,23 @@ def complete(
     max_tokens: int | None = None,
     schema: dict | None = None,
 ) -> T:
-    """`schema` constrains generation (may be stricter); `output_model` validates the result."""
+    """`schema` constrains generation (may be stricter); `output_model` validates the result. Falls back along the
+    profile's chain while a model is unavailable."""
+    attempts = _attempts(p, profile)
+    for i, candidate in enumerate(attempts):
+        try:
+            return _complete_one(p, candidate, output_model=output_model, system=system, messages=messages, stage=stage,
+                                 task_class=task_class, department_id=department_id, conversation_id=conversation_id,
+                                 max_tokens=max_tokens, schema=schema)
+        except _ProviderDown:
+            _mark_down(p, candidate)
+            if i == len(attempts) - 1:
+                raise
+    raise ModelUnavailable()  # unreachable: the chain always holds the routed profile
+
+
+def _complete_one(p, profile, *, output_model, system, messages, stage, task_class, department_id, conversation_id,
+                  max_tokens, schema):
     provider = PROVIDERS[profile.provider]
     status, error_code, completion = "ok", None, None
     try:
@@ -120,7 +191,7 @@ def complete(
             raise ModelUnavailable("The model returned an invalid response.") from exc
     except ProviderError as exc:
         status, error_code = "error", exc.code
-        raise ModelUnavailable() from exc
+        raise (_ProviderDown() if exc.code in FALLBACK_CODES else ModelUnavailable()) from exc
     finally:
         _record_run(p, profile, stage, task_class, department_id, conversation_id, status, error_code, completion)
 
@@ -141,7 +212,26 @@ def stream(
 ) -> Iterator[str | T]:
     """Like `complete`, but yields text chunks while the model generates, then exactly one validated
     `output_model` instance. Providers without native streaming deliver the whole text as one chunk.
-    Closing the iterator early cancels generation and is recorded as CLIENT_CANCELLED."""
+    Closing the iterator early cancels generation and is recorded as CLIENT_CANCELLED. Falls back along the chain
+    only while nothing has been sent yet: text already shown is never mixed with another model's."""
+    attempts = _attempts(p, profile)
+    for i, candidate in enumerate(attempts):
+        sent = False
+        try:
+            for item in _stream_one(p, candidate, output_model=output_model, system=system, messages=messages,
+                                    stage=stage, task_class=task_class, department_id=department_id,
+                                    conversation_id=conversation_id, max_tokens=max_tokens, schema=schema):
+                sent = sent or isinstance(item, str)
+                yield item
+            return
+        except _ProviderDown:
+            _mark_down(p, candidate)
+            if sent or i == len(attempts) - 1:
+                raise
+
+
+def _stream_one(p, profile, *, output_model, system, messages, stage, task_class, department_id, conversation_id,
+                max_tokens, schema):
     provider = PROVIDERS[profile.provider]
     status, error_code, completion = "ok", None, None
     args = dict(model=profile.model_name, system=system, messages=messages, schema=schema or output_model.model_json_schema(),
@@ -170,7 +260,7 @@ def stream(
         yield parsed
     except ProviderError as exc:
         status, error_code = "error", exc.code
-        raise ModelUnavailable() from exc
+        raise (_ProviderDown() if exc.code in FALLBACK_CODES else ModelUnavailable()) from exc
     except GeneratorExit:
         status, error_code = "error", "CLIENT_CANCELLED"
         raise
@@ -185,6 +275,7 @@ def _whole(provider, args: dict) -> Iterator[str | Completion]:
 
 
 def _record_run(p, profile, stage, task_class, department_id, conversation_id, status, error_code, completion) -> None:
+    health.observe_model(profile.provider, status)
     with transaction(p.company_id, p.user_id) as conn:
         conn.execute(
             text(

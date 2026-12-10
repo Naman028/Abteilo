@@ -2,7 +2,7 @@ import { FormEvent, useState } from "react";
 import { api } from "../../api";
 import { useAction, useLoad, useMe } from "../../hooks";
 
-interface Profile { code: string; display_name: string; provider: string; model_name: string; purpose: string; max_output_tokens: number; temperature: string; enabled: boolean; external: boolean }
+interface Profile { code: string; display_name: string; provider: string; model_name: string; purpose: string; max_output_tokens: number; temperature: string; enabled: boolean; external: boolean; fallback_code: string | null }
 interface Route { department_id: string | null; department_name: string | null; task_class: "general" | "heavy"; profile_code: string }
 interface ProviderStatus { provider: string; configured: boolean; reachable: boolean | null; installed_models: string[] }
 
@@ -17,6 +17,9 @@ export default function Models() {
 
   const toggle = async (p: Profile) => {
     if (await run(() => api.patch(`/api/admin/models/${p.code}`, { enabled: !p.enabled }))) profiles.reload();
+  };
+  const setFallback = async (p: Profile, code: string) => {
+    if (await run(() => api.put(`/api/admin/models/${p.code}/fallback`, { fallback_code: code || null }))) profiles.reload();
   };
   const test = async (p: Profile) => {
     setTests((t) => ({ ...t, [p.code]: "testing…" }));
@@ -36,7 +39,8 @@ export default function Models() {
           <div key={p.provider} className="card stat">
             <div className="label">{p.provider}</div>
             <div><span className={`badge ${p.configured && p.reachable !== false ? "ok" : "warn"}`}>
-              {p.provider === "ollama" ? (p.reachable ? "running" : "not reachable") : p.configured ? "key configured" : "not configured"}
+              {p.provider === "ollama" || (p.provider === "vllm" && p.configured) ? (p.reachable ? "running" : "not reachable")
+                : p.configured ? "key configured" : "not configured"}
             </span></div>
             {p.installed_models.length > 0 && <div className="sub mono" style={{ marginTop: 6 }}>{p.installed_models.join(", ")}</div>}
           </div>
@@ -47,7 +51,7 @@ export default function Models() {
         <h2>Model profiles</h2>
         {error && <div className="error">{error}</div>}
         <table>
-          <thead><tr><th>Profile</th><th>Provider / model</th><th>Purpose</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Profile</th><th>Provider / model</th><th>Purpose</th><th>If unavailable, use</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {(profiles.data ?? []).map((p) => (
               <tr key={p.code}>
@@ -55,6 +59,15 @@ export default function Models() {
                 <td><span className={`badge ${p.external ? "warn" : "ok"}`}>{p.external ? "external" : "local"}</span>{" "}
                   <span className="mono">{p.provider}: {p.model_name}</span></td>
                 <td>{p.purpose}</td>
+                <td>
+                  <select aria-label={`Fallback for ${p.display_name}`} value={p.fallback_code ?? ""} disabled={busy}
+                          onChange={(e) => setFallback(p, e.target.value)}>
+                    <option value="">No fallback</option>
+                    {(profiles.data ?? []).filter((o) => o.code !== p.code).map((o) => (
+                      <option key={o.code} value={o.code}>{o.display_name}{o.external ? " (external, needs opt-in)" : ""}</option>
+                    ))}
+                  </select>
+                </td>
                 <td><span className={`badge ${p.enabled ? "ok" : "bad"}`}>{p.enabled ? "enabled" : "disabled"}</span></td>
                 <td>
                   <div className="row">
@@ -159,6 +172,7 @@ function NewProfile({ onCreated }: { onCreated: () => void }) {
         <label>Provider
           <select value={f.provider} onChange={set("provider")}>
             <option value="ollama">Ollama (local, open source)</option>
+            <option value="vllm">vLLM (local, many users at once)</option>
             <option value="openai_compatible">OpenAI-compatible API</option>
             <option value="anthropic">Anthropic (Claude)</option>
           </select>
