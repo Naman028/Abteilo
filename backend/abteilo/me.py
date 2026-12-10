@@ -8,7 +8,7 @@ records (leave, purchases, audit) is retained under legal retention duties
 
 import json
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -71,9 +71,33 @@ def _me(p: Principal) -> MeView:
     )
 
 
-@router.post("/auth/login", response_model=MeView)
-def api_login(body: LoginBody, response: Response):
-    session = security.login(body.email, body.password, body.company_slug)
+class MfaStep(BaseModel):
+    """Password accepted; an authenticator code is needed next ('verify'), or two-step sign-in must be set up first
+    because the company requires it ('setup'). The challenge is valid for 5 minutes and 5 attempts."""
+    mfa: Literal["verify", "setup"]
+    challenge: str
+
+
+class MfaCode(BaseModel):
+    challenge: Annotated[str, StringConstraints(min_length=10, max_length=128)]
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=20)]
+
+
+class MfaChallengeBody(BaseModel):
+    challenge: Annotated[str, StringConstraints(min_length=10, max_length=128)]
+
+
+class MfaSetup(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+class SignedInWithCodes(BaseModel):
+    me: MeView
+    recovery_codes: list[str]
+
+
+def _signed_in(session, response: Response) -> MeView:
     settings = get_settings()
     response.set_cookie(
         SESSION_COOKIE, session.token, httponly=True, secure=settings.cookie_secure, samesite="strict",
@@ -82,8 +106,41 @@ def api_login(body: LoginBody, response: Response):
     return _me(security.resolve_session(session.token))
 
 
+@router.post("/auth/login", response_model=MeView | MfaStep)
+def api_login(body: LoginBody, request: Request, response: Response):
+    """Sign in with email and password. Sets an http-only, same-site session cookie and returns the workspace, or
+    returns the two-step challenge when an authenticator code is needed. Failures are uniform and throttled per
+    email and client address."""
+    client = request.client.host if request.client else None
+    result = security.login(body.email, body.password, body.company_slug, client)
+    if isinstance(result, security.MfaChallenge):
+        return MfaStep(mfa=result.purpose, challenge=result.token)
+    return _signed_in(result, response)
+
+
+@router.post("/auth/mfa", response_model=MeView)
+def api_login_mfa(body: MfaCode, response: Response):
+    """Second step: an authenticator code (or a one-time recovery code) completes the sign-in."""
+    return _signed_in(security.verify_mfa(body.challenge, body.code), response)
+
+
+@router.post("/auth/mfa/setup", response_model=MfaSetup)
+def api_login_mfa_setup(body: MfaChallengeBody):
+    """When the company requires two-step sign-in: the authenticator secret to add to an app."""
+    secret, uri = security.start_mfa_setup(body.challenge)
+    return MfaSetup(secret=secret, otpauth_uri=uri)
+
+
+@router.post("/auth/mfa/setup/confirm", response_model=SignedInWithCodes)
+def api_login_mfa_confirm(body: MfaCode, response: Response):
+    """The first code from the app turns setup on and signs in; the recovery codes are shown this once."""
+    session, codes = security.confirm_mfa_setup(body.challenge, body.code)
+    return SignedInWithCodes(me=_signed_in(session, response), recovery_codes=codes)
+
+
 @router.post("/auth/logout", status_code=204)
 def api_logout(request: Request, response: Response):
+    """Sign out: revoke the session and clear the cookie. Succeeds without a session too."""
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         security.revoke_session(token)
@@ -98,16 +155,19 @@ class ChangePassword(BaseModel):
 @router.post("/me/password", status_code=204)
 def api_change_password(body: ChangePassword, request: Request, p: Principal = Depends(current_principal)):
     """Change your own password; your other sessions are signed out, this one stays signed in."""
-    security.change_own_password(p, request.cookies.get(SESSION_COOKIE, ""), body.current_password, body.new_password)
+    security.change_own_password(p, request.cookies.get(SESSION_COOKIE, ""), body.current_password, body.new_password,
+                                 request.client.host if request.client else None)
 
 
 @router.get("/me", response_model=MeView)
 def api_me(p: Principal = Depends(current_principal)):
+    """The signed-in person, their company permissions and the departments they work in."""
     return _me(p)
 
 
 @router.get("/me/export")
 def api_export(p: Principal = Depends(current_principal)):
+    """Download your personal data as JSON (GDPR Art. 15/20). The export is audited."""
     with tx(p) as conn:
         def rows(sql: str) -> list[dict]:
             return [dict(r) for r in conn.execute(text(sql), {"u": p.user_id}).mappings()]
@@ -136,3 +196,51 @@ def api_export(p: Principal = Depends(current_principal)):
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="abteilo-my-data.json"'},
     )
+
+
+# --- two-step sign-in, self-service ---------------------------------------------------------------------------
+
+
+class MfaStatus(BaseModel):
+    enabled: bool
+    recovery_codes_left: int
+    required: bool
+
+
+class OwnCode(BaseModel):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=20)]
+
+
+class RecoveryCodes(BaseModel):
+    recovery_codes: list[str]
+
+
+@router.get("/me/mfa", response_model=MfaStatus)
+def api_mfa_status(p: Principal = Depends(current_principal)):
+    """Whether two-step sign-in is on for you, how many recovery codes are left, and whether your company requires it."""
+    return MfaStatus(**security.mfa_status(p))
+
+
+@router.post("/me/mfa/setup", response_model=MfaSetup)
+def api_mfa_setup(p: Principal = Depends(current_principal)):
+    """Start turning two-step sign-in on: add this secret to an authenticator app, then confirm with its code."""
+    secret, uri = security.begin_own_mfa(p)
+    return MfaSetup(secret=secret, otpauth_uri=uri)
+
+
+@router.post("/me/mfa/confirm", response_model=RecoveryCodes)
+def api_mfa_confirm(body: OwnCode, p: Principal = Depends(current_principal)):
+    """Confirm with the app's code; returns ten one-time recovery codes, shown this once."""
+    return RecoveryCodes(recovery_codes=security.confirm_own_mfa(p, body.code))
+
+
+@router.post("/me/mfa/disable", status_code=204)
+def api_mfa_disable(body: OwnCode, p: Principal = Depends(current_principal)):
+    """Turn two-step sign-in off with a current code (refused while your company requires it)."""
+    security.disable_own_mfa(p, body.code)
+
+
+@router.post("/me/mfa/recovery-codes", response_model=RecoveryCodes)
+def api_mfa_new_codes(body: OwnCode, p: Principal = Depends(current_principal)):
+    """Replace your recovery codes (the old ones stop working), with a current authenticator code."""
+    return RecoveryCodes(recovery_codes=security.regenerate_recovery_codes(p, body.code))

@@ -81,6 +81,11 @@ function PersonDetail({ person, onChanged }: { person: MemberAdmin; onChanged: (
     const ok = await run(async () => { await api.post(`${base}/password`, { new_password: password }); return true; });
     if (ok) { setPassword(""); setNotice("Password reset. The person was signed out everywhere."); }
   };
+  const resetMfa = async () => {
+    if (!window.confirm(`Remove ${person.display_name}'s two-step sign-in (for a lost phone)? They are signed out everywhere.`)) return;
+    const ok = await run(async () => { await api.post(`${base}/mfa/reset`); return true; });
+    if (ok) setNotice("Two-step sign-in removed and the person signed out. They set it up again if your company requires it.");
+  };
 
   return (
     <div className="grid two">
@@ -101,6 +106,7 @@ function PersonDetail({ person, onChanged }: { person: MemberAdmin; onChanged: (
             </div>
           </form>
         )}
+        {!self && <button className="small" disabled={busy} onClick={resetMfa}>Reset two-step sign-in (lost phone)</button>}
         {!self && (
           <div className="row">
             <button className={person.status === "active" ? "danger" : ""} disabled={busy}

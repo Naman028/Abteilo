@@ -64,6 +64,7 @@ def _prompt() -> str:
 
 
 def main() -> None:
+    """Command-line entry point: set a new password for an account and revoke its sessions."""
     parser = argparse.ArgumentParser(prog="python -m abteilo.reset_password", description=__doc__.split("\n\n")[0])
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("email", nargs="?", help="account to reset")

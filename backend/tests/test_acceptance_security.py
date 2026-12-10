@@ -120,6 +120,9 @@ def test_no_endpoint_grants_elevated_roles_directly(login):
 
 
 # --- Permission matrix for every administrative endpoint -----------------------------------
+MISSING = "00000000-0000-0000-0000-0000000000e1"   # a well-formed id that names nothing
+
+
 def _admin_matrix(ids: dict) -> list[tuple[str, str, str, dict | None, dict | None]]:
     """(method, path, required permission, json body, query params). Every /api/admin route must appear."""
     eng, fin, lena, lena_role = ids["eng"], ids["fin"], ids["lena"], ids["lena_role"]
@@ -151,16 +154,26 @@ def _admin_matrix(ids: dict) -> list[tuple[str, str, str, dict | None, dict | No
         ("POST", f"/api/admin/members/{lena}/roles", "member.manage", {"department_id": fin, "role_code": "department_member"}, None),
         # Revoking an ordinary role: member.manage or it.access.approve (security administrators).
         ("DELETE", f"/api/admin/members/{lena}/roles/{lena_role}", "member.manage|it.access.approve", None, None),
+        ("POST", f"/api/admin/members/{lena}/mfa/reset", "member.manage", None, None),
         ("POST", f"/api/admin/members/{lena}/password", "member.manage", {"new_password": "matrix-password-1"}, None),
         ("GET", "/api/admin/models", "model.manage", None, None),
         ("POST", "/api/admin/models", "model.manage", {"code": "extra_local", "display_name": "Extra", "provider": "ollama",
                                                         "model_name": "llama3.2"}, None),
         ("PATCH", "/api/admin/models/general_local", "model.manage", {"purpose": "Default model"}, None),
+        ("PUT", "/api/admin/models/general_local/fallback", "model.manage", {"fallback_code": None}, None),
+        ("GET", "/api/admin/backups", "company.settings.manage", None, None),
+        ("GET", "/api/admin/health", "company.settings.manage", None, None),
+        ("PUT", "/api/admin/backups/mode", "company.settings.manage", {"mode": "automatic"}, None),
+        ("POST", "/api/admin/backups/run", "company.settings.manage", None, None),
         ("POST", "/api/admin/models/scripted/test", "model.manage", {}, None),
         ("GET", "/api/admin/model-providers", "model.manage", None, None),
         ("GET", "/api/admin/model-routes", "model.manage", None, None),
         ("PUT", "/api/admin/model-routes", "model.manage", {"department_id": None, "task_class": "general", "profile_code": "scripted"}, None),
         ("DELETE", "/api/admin/model-routes", "model.manage", None, {"department_id": eng, "task_class": "heavy"}),
+        ("GET", "/api/admin/signing-exceptions", "role.elevated.approve", None, None),
+        ("POST", "/api/admin/signing-exceptions", "role.elevated.approve",
+         {"user_id": lena, "max_amount_cents": 100_000, "days": 7, "reason": "Permission matrix check"}, None),
+        ("POST", f"/api/admin/signing-exceptions/{MISSING}/revoke", "role.elevated.approve", None, None),
     ]
 
 
@@ -174,7 +187,7 @@ def test_admin_permission_matrix(login):
     matrix = _admin_matrix(ids)
 
     covered = {(m, p.replace(ids["eng"], "{department_id}").replace(ids["lena_role"], "{assignment_id}")
-                .replace(ids["lena"], "{user_id}").replace("general_local", "{code}").replace("scripted", "{code}"))
+                .replace(ids["lena"], "{user_id}").replace(MISSING, "{exception_id}").replace("general_local", "{code}").replace("scripted", "{code}"))
                for m, p, *_ in matrix}
     routes = {(m, r.path) for r in api_routes() if r.path.startswith("/api/admin") for m in r.methods - {"HEAD"}}
     assert routes == covered, f"admin routes without an expected permission: {routes - covered}"
@@ -212,7 +225,10 @@ def test_old_sessions_are_rejected_by_every_protected_route(login, app, action):
                                 {"u": str(jonas_id)}).scalar() == 1
     else:
         assert owner.patch(f"/api/admin/members/{jonas_id}", json={"status": "disabled"}).status_code == 200
-    public = {"/api/auth/login", "/api/auth/logout", "/api/docs", "/api/openapi.json", "/api/docs/oauth2-redirect"}
+    # Sign-in steps: the code steps need a valid challenge from a correct password instead of a session.
+    public = {"/api/auth/login", "/api/auth/logout", "/api/auth/mfa", "/api/auth/mfa/setup", "/api/auth/mfa/setup/confirm",
+              "/api/auth/providers", "/api/auth/oidc/start", "/api/auth/oidc/callback",
+              "/api/docs", "/api/openapi.json", "/api/docs/oauth2-redirect"}
     checked = 0
     for route in api_routes():
         path = route.path
@@ -293,3 +309,55 @@ def test_audit_csv_is_authorised_and_formula_safe(login):
     for value in hostile:
         expected = "'" + value if value[0] in "=+-@\t" else value
         assert expected in cells, value       # re-opened file yields the exact, neutralised text
+
+
+# --- Sign-in throttling without lockout, idle sessions -------------------------------------------
+def test_guessing_from_one_client_does_not_lock_the_person_out_elsewhere(demo):
+    from abteilo import security
+    from abteilo.errors import InvalidCredentials, RateLimited
+
+    for _ in range(5):
+        with pytest.raises(InvalidCredentials):
+            security.login(JONAS, "wrong-password-1", client="203.0.113.9")
+    with pytest.raises(RateLimited):                                  # the guessing client is stopped
+        security.login(JONAS, PASSWORD, client="203.0.113.9")
+    assert security.login(JONAS, PASSWORD, client="198.51.100.7").user_id == user_id(JONAS)  # the real person is not
+
+
+def test_failures_behind_one_address_never_lock_out_anyone_else(demo):
+    from abteilo import security
+    from abteilo.errors import InvalidCredentials
+
+    for i in range(40):                                        # an office (or an attacker) behind one address
+        with pytest.raises(InvalidCredentials):
+            security.login(f"person{i}@bina.example", "wrong-password-1", client="203.0.113.9")
+    assert security.login(JONAS, PASSWORD, client="203.0.113.9").user_id == user_id(JONAS)
+
+
+def test_parallel_guesses_are_counted_one_by_one(demo):
+    from abteilo import security
+    from abteilo.errors import InvalidCredentials, RateLimited
+
+    barrier, outcomes = threading.Barrier(10), []
+
+    def guess() -> None:
+        barrier.wait()
+        try:
+            security.login(JONAS, "wrong-password-1", client="203.0.113.9")
+        except (InvalidCredentials, RateLimited) as exc:
+            outcomes.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=guess) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(outcomes) == ["InvalidCredentials"] * 5 + ["RateLimited"] * 5   # exactly 5 passwords checked
+
+
+def test_idle_sessions_expire(login):
+    jonas = login(JONAS)
+    assert jonas.get("/api/me").status_code == 200
+    with owner_conn() as conn:
+        conn.execute(text("UPDATE core.sessions SET last_seen_at = now() - interval '61 minutes'"))
+    assert jonas.get("/api/me").status_code == 401
