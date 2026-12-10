@@ -92,13 +92,14 @@ def test_one_local_model_by_default_and_admin_overrides_survive_the_migration(lo
     nord = company.create_company(name="Nordwerk AG (test)", slug="nordwerk", industry="manufacturing",
                                   owner_email="owner@nordwerk.example", owner_name="Nord Owner", owner_password=PASSWORD,
                                   department_templates=list(MAJOR_DEPARTMENTS))
-    _alembic("downgrade", "0006")                    # both companies get the old seeded override back
+    # Signed in and set through the console at head: the current code cannot sign in against an older schema.
     nowner = TestClient(app)
     nowner.headers["X-Abteilo-CSRF"] = "1"
     assert nowner.post("/api/auth/login", json={"email": "owner@nordwerk.example", "password": PASSWORD}).status_code == 200
-    nord_eng = nord.department_ids["engineering"]     # Nordwerk's admin deliberately keeps the coder model
+    nord_eng = nord.department_ids["engineering"]     # Nordwerk's admin deliberately sets the coder model
     assert nowner.put("/api/admin/model-routes", json={"department_id": str(nord_eng), "task_class": "heavy",
                                                         "profile_code": "engineering_local"}).status_code == 200
+    _alembic("downgrade", "0006")                    # BINA gets the old seeded override back; Nordwerk keeps its own
     _alembic("upgrade")
     assert not [r for r in owner.get("/api/admin/model-routes").json() if r["department_name"]]   # BINA: seeded one removed
     assert [(r["task_class"], r["profile_code"]) for r in nowner.get("/api/admin/model-routes").json() if r["department_name"]] \

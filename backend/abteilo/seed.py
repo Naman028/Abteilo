@@ -18,6 +18,7 @@ from abteilo.config import get_settings
 from abteilo.db import transaction
 from abteilo.errors import Conflict
 from abteilo.modules.documents import store_document
+from abteilo.security import _active_company
 from abteilo.templates import MAJOR_DEPARTMENTS
 
 SLUG = "bina"
@@ -59,11 +60,54 @@ DOCUMENTS = [
 ]
 
 
+# Second wave of fictional people and records, so every page has something to show. Added by a fresh
+# seed, or later to an existing demo company with `python -m abteilo.seed --extend` (runs once).
+MORE_PEOPLE = [
+    ("felix.wagner@bina.example", "Felix Wagner", "Electrical Engineer", [("engineering", "engineering_contributor")], []),
+    ("hannah.fischer@bina.example", "Hannah Fischer", "Software Engineer", [("engineering", "engineering_contributor")], []),
+    ("paul.neumann@bina.example", "Paul Neumann", "Quality Engineer", [("engineering", "department_member")], []),
+    ("lukas.meyer@bina.example", "Lukas Meyer", "Head of Finance", [("finance", "finance_analyst")], []),
+    ("clara.wolf@bina.example", "Clara Wolf", "Accountant", [("finance", "department_member")], []),
+    ("sophie.schmidt@bina.example", "Sophie Schmidt", "HR Manager", [("human_resources", "hr_specialist")], []),
+    ("noah.braun@bina.example", "Noah Braun", "Recruiter", [("human_resources", "department_member")], []),
+    ("julia.zimmermann@bina.example", "Julia Zimmermann", "IT Support Engineer", [("it_security", "department_member")], []),
+    ("max.krueger@bina.example", "Max Krüger", "Network Engineer", [("it_security", "department_editor")], []),
+]
+
+MORE_DOCUMENTS = [
+    ("engineering", "B24 Production Dashboard Spec", "department",
+     "Project B24 shows line throughput, downtime and scrap rate per shift.\n\nData comes from the line PLCs every "
+     "30 seconds. Line 1 is connected; line 2 is in progress. A downtime alert fires after 5 minutes without output."),
+    ("engineering", "C08 Calibration Requirements", "department",
+     "Sensors on lines 1 to 3 drift by up to 0.4 percent per month.\n\nThe calibration tool must calibrate one sensor "
+     "in under 2 minutes without stopping the line, and log every calibration with operator and timestamp."),
+    ("finance", "Travel and Expense Policy", "company",
+     "Business travel is booked in economy class. Hotel costs up to 140 EUR per night are reimbursed.\n\nExpenses are "
+     "submitted within 30 days with receipts. Purchases above 1,000 EUR need a purchase request in Abteilo."),
+    ("finance", "Q4 2026 Budget Overview", "department",
+     "Q4 2026 budgets: Engineering 50,000 EUR, IT & Security 30,000 EUR, Human Resources 15,000 EUR, Finance 10,000 EUR."
+     "\n\nEngineering spend is driven by the A17 retest. IT spend is mainly the laptop replacement."),
+    ("human_resources", "Onboarding Checklist", "company",
+     "Before day one: contract signed, laptop ordered, accounts requested through IT.\n\nWeek one: safety briefing, "
+     "team introduction, mentor assigned. After three months: probation review with the team lead."),
+    ("human_resources", "Remote Work Policy", "company",
+     "Employees may work remotely up to two days per week after agreement with their lead.\n\nProduction and lab roles "
+     "need on-site presence on test days. Remote work is recorded in the team calendar."),
+    ("it_security", "Password and MFA Guideline", "company",
+     "Passwords have at least 12 characters and are never reused. Multi-factor authentication is required for email, "
+     "VPN and administration tools.\n\nLost devices are reported to IT within one hour."),
+    ("it_security", "Network Segmentation Plan", "department",
+     "Production line PLCs sit in a separate network segment without internet access.\n\nOffice and guest Wi-Fi are "
+     "isolated. Remote maintenance by suppliers uses a time-limited VPN account approved by IT."),
+]
+
+
 def _principal(conn: Connection, company_id: UUID, user_id: UUID) -> Principal:
     return Principal(user_id, company_id, "", "", load_grants(conn, company_id, user_id))
 
 
-def seed(password: str) -> UUID:
+def seed(password: str, *, more: bool = False) -> UUID:
+    """The base company (what tests and the evaluation pin), plus MORE_PEOPLE when `more` is set."""
     created = company.create_company(
         name="BINA GmbH (demo)", slug=SLUG, industry="manufacturing", owner_email="owner@bina.example",
         owner_name="Anna Bauer", owner_password=password, department_templates=list(MAJOR_DEPARTMENTS),
@@ -133,18 +177,136 @@ def seed(password: str) -> UUID:
                    "it_security": users["tim.schulz"]}
         for dept, title, classification, content in DOCUMENTS:
             store_document(conn, _principal(conn, cid, authors[dept]), depts[dept], title, classification, content)
+        if more:
+            _add_more(conn, cid, created.owner_user_id, password)
     return cid
 
 
+def _add_more(conn: Connection, cid: UUID, owner: UUID, password: str) -> bool:
+    """Add MORE_PEOPLE and their sample records. Returns False (and changes nothing) if already added."""
+    if conn.execute(text("SELECT 1 FROM core.projects WHERE code = 'D31'")).first():
+        return False
+    depts = dict(conn.execute(text("SELECT code, id FROM core.departments")).tuples().all())
+    users = {email.split("@")[0]: uid for email, uid in conn.execute(text(
+        "SELECT u.email, u.id FROM core.users u JOIN core.memberships m ON m.user_id = u.id")).tuples()}
+    for email, name, title, dept_roles, company_roles in MORE_PEOPLE:
+        uid = company.add_member(conn, cid, owner, email=email, display_name=name, password=password, title=title)
+        users[email.split("@")[0]] = uid
+        for dept, role in dept_roles:
+            company.assign_role(conn, cid, uid, role, depts[dept], owner)
+        for role in company_roles:
+            company.assign_role(conn, cid, uid, role, None, owner)
+        conn.execute(text("INSERT INTO core.leave_balances (company_id, user_id, year, days_total) VALUES (:c, :u, 2026, 30)"),
+                     {"c": cid, "u": uid})
+    u = users.__getitem__
+
+    projects = dict(conn.execute(text("SELECT code, id FROM core.projects")).tuples().all())
+    for code, name, status, desc in (
+        ("D31", "Line 3 Retrofit", "active", "Retrofit of assembly line 3 with new conveyors and safety sensors."),
+        ("E12", "Battery Pack Enclosure", "done", "Enclosure design for the X4 battery pack, released to production."),
+    ):
+        projects[code] = uuid4()
+        conn.execute(text("INSERT INTO core.projects (id, company_id, department_id, code, name, description, status, created_by)"
+                          " VALUES (:id, :c, :d, :code, :n, :desc, :s, :u)"),
+                     {"id": projects[code], "c": cid, "d": depts["engineering"], "code": code, "n": name, "desc": desc,
+                      "s": status, "u": u("lena.weber")})
+    for project, title, status, assignee, due in (
+        ("B24", "Shift report export", "todo", "hannah.fischer", date(2026, 12, 4)),
+        ("B24", "Scrap rate widget", "in_progress", "hannah.fischer", date(2026, 11, 28)),
+        ("C08", "Sensor drift analysis", "in_progress", "paul.neumann", date(2026, 12, 12)),
+        ("C08", "Calibration UI prototype", "todo", "hannah.fischer", None),
+        ("D31", "Conveyor wiring plan", "in_progress", "felix.wagner", date(2026, 11, 21)),
+        ("D31", "Safety light curtain install", "blocked", "felix.wagner", date(2026, 11, 19)),
+        ("D31", "Acceptance test plan", "todo", "paul.neumann", date(2026, 12, 8)),
+        ("E12", "Final drawing release", "done", "jonas.becker", None),
+        ("A17", "Supplier quality audit", "todo", "paul.neumann", date(2026, 11, 26)),
+    ):
+        conn.execute(text("INSERT INTO core.tasks (id, company_id, project_id, title, status, assignee_id, due_date, created_by)"
+                          " VALUES (:id, :c, :p, :t, :s, :a, :due, :u)"),
+                     {"id": uuid4(), "c": cid, "p": projects[project], "t": title, "s": status, "a": u(assignee),
+                      "due": due, "u": u("lena.weber")})
+
+    # (department, project, title, justification, cents, status, requester, decider, note)
+    for dept, project, title, why, cents, status, requester, decider, note in (
+        ("engineering", "D31", "Safety light curtains (2 pairs)", "Required for line 3 retrofit acceptance.",
+         380000, "submitted", "felix.wagner", None, None),
+        ("engineering", "C08", "Reference sensor kit", "Calibrated reference sensors for the C08 drift analysis.",
+         95000, "submitted", "paul.neumann", None, None),
+        ("engineering", "B24", "Wall displays for line 1 and 2", "Show the production dashboard on the shop floor.",
+         160000, "approved", "hannah.fischer", "sara.koch", "Approved within the Q4 budget."),
+        ("engineering", None, "Conference trip to Hannover Messe", "Two engineers, three days.",
+         420000, "rejected", "jonas.becker", "lukas.meyer", "Not in this quarter; please resubmit for Q2."),
+        ("it_security", None, "Firewall licence renewal", "Annual renewal for the production network firewall.",
+         310000, "submitted", "max.krueger", None, None),
+        ("human_resources", None, "Recruiting fair stand", "Stand at the regional engineering job fair in January.",
+         180000, "submitted", "noah.braun", None, None),
+        ("finance", None, "Accounting software seats", "Two extra seats for year-end closing.",
+         72000, "approved", "clara.wolf", "lukas.meyer", None),
+    ):
+        decided = status in ("approved", "rejected")
+        conn.execute(text(
+            "INSERT INTO core.purchase_requests (id, company_id, department_id, project_id, title, justification, amount_cents,"
+            " period, status, requested_by, decided_by, decided_at, decision_note)"
+            " VALUES (:id, :c, :d, :p, :t, :j, :a, :per, :s, :u, :f, CASE WHEN :decided THEN now() END, :n)"),
+            {"id": uuid4(), "c": cid, "d": depts[dept], "p": projects[project] if project else None, "t": title, "j": why,
+             "a": cents, "per": PERIOD, "s": status, "u": u(requester), "f": u(decider) if decider else None,
+             "decided": decided, "n": note})
+
+    for person, start, end, days, status, decider in (
+        ("felix.wagner", "2026-12-21", "2026-12-31", 7, "submitted", None),
+        ("hannah.fischer", "2026-11-30", "2026-12-02", 3, "submitted", None),
+        ("clara.wolf", "2026-12-14", "2026-12-18", 5, "submitted", None),
+        ("lena.weber", "2026-10-12", "2026-10-16", 5, "approved", "mila.hoffmann"),
+        ("sara.koch", "2026-12-23", "2026-12-30", 4, "approved", "sophie.schmidt"),
+        ("tim.schulz", "2026-11-09", "2026-11-10", 2, "rejected", "mila.hoffmann"),
+    ):
+        conn.execute(text(
+            "INSERT INTO core.leave_requests (id, company_id, user_id, start_date, end_date, days, status, decided_by, decided_at)"
+            " VALUES (:id, :c, :u, :s, :e, :d, :st, :f, CASE WHEN :decided THEN now() END)"),
+            {"id": uuid4(), "c": cid, "u": u(person), "s": start, "e": end, "d": days, "st": status,
+             "f": u(decider) if decider else None, "decided": decider is not None})
+
+    for target, role, dept, why in (
+        ("hannah.fischer", "department_editor", "engineering", "Maintains the B24 dashboard specification."),
+        ("noah.braun", "department_editor", "human_resources", "Keeps the onboarding checklist up to date."),
+    ):
+        conn.execute(text(
+            "INSERT INTO core.access_requests (id, company_id, target_user_id, role_code, department_id, justification, proposed_by)"
+            " VALUES (:id, :c, :t, :r, :d, :j, :p)"),
+            {"id": uuid4(), "c": cid, "t": u(target), "r": role, "d": depts[dept], "j": why, "p": u("tim.schulz")})
+
+    authors = {"engineering": u("lena.weber"), "finance": u("sara.koch"), "human_resources": u("mila.hoffmann"),
+               "it_security": u("tim.schulz")}
+    for dept, title, classification, content in MORE_DOCUMENTS:
+        store_document(conn, _principal(conn, cid, authors[dept]), depts[dept], title, classification, content)
+    return True
+
+
+def extend(password: str) -> bool:
+    """Add the second wave to an existing demo company. Returns False if it was already added."""
+    with transaction() as conn:
+        owner = conn.execute(text("SELECT id FROM core.users WHERE email = 'owner@bina.example'")).scalar()
+        cid = _active_company(conn, owner, SLUG) if owner else None
+    if cid is None:
+        sys.exit("No demo company found; run `python -m abteilo.seed` first.")
+    with transaction(cid, owner) as conn:
+        return _add_more(conn, cid, owner, password)
+
+
 def main() -> None:
+    """Command-line entry point: create the demo company (``--extend`` adds the extra sample data)."""
     secret = get_settings().demo_password
     password = secret.get_secret_value() if secret else ""
     if len(password) < 12:
         sys.exit("Set ABTEILO_DEMO_PASSWORD (at least 12 characters) to seed the demo company.")
+    if "--extend" in sys.argv[1:]:
+        added = extend(password)
+        print("Added the extra demo people and records." if added else "The extra demo data is already there; nothing was changed.")
+        return
     try:
-        company_id = seed(password)
+        company_id = seed(password, more=True)
     except Conflict:
-        sys.exit("The demo company already exists; nothing was changed.")
+        sys.exit("The demo company already exists; nothing was changed. Use --extend to add the extra demo data.")
     print(f"Seeded demo company {company_id}. Sign in as owner@bina.example or any *@bina.example account.")
 
 

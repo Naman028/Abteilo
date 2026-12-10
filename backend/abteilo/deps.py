@@ -22,6 +22,8 @@ def current_principal(request: Request) -> Principal:
     # SameSite=Strict cookies plus a mandatory custom header on writes block
     # cross-site request forgery: browsers cannot add the header cross-origin
     # without a CORS preflight, and no CORS origins are allowed.
+    """FastAPI dependency: the signed-in person from the session cookie, with fresh grants. Writes also require the
+    CSRF header. 401 when there is no valid session."""
     if request.method not in _SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
         raise CsrfRequired()
     return resolve_session(request.cookies.get(SESSION_COOKIE))
@@ -29,6 +31,7 @@ def current_principal(request: Request) -> Principal:
 
 @contextmanager
 def tx(p: Principal) -> Iterator[Connection]:
+    """A transaction in the person's tenant context."""
     with transaction(p.company_id, p.user_id) as conn:
         yield conn
 
@@ -43,6 +46,7 @@ class Department:
 
 
 def load_department(conn: Connection, department_id: UUID, module: str | None = None) -> Department:
+    """An active department of the company, optionally requiring one of its modules; 404 otherwise."""
     row = conn.execute(
         text(
             "SELECT d.id, d.code, d.name, d.template,"

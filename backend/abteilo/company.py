@@ -126,6 +126,7 @@ _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 
 
 def add_department(conn: Connection, company_id: UUID, actor: UUID, code: str, name: str, template: str) -> UUID:
+    """Create a department from a template and switch on its default modules."""
     if template not in DEPARTMENT_TEMPLATES or not _CODE_RE.fullmatch(code):
         raise Invalid("Unknown template or invalid department code.")
     if template != "custom" and template != code:
@@ -166,6 +167,8 @@ def ensure_active_owner(conn: Connection) -> None:
 def assign_role(
     conn: Connection, company_id: UUID, user_id: UUID, role_code: str, department_id: UUID | None, granted_by: UUID | None
 ) -> None:
+    """Give a person a role (department-scoped when ``department_id`` is set). Assigning a role the person already
+    holds does nothing."""
     conn.execute(
         text(
             "INSERT INTO core.role_assignments (id, company_id, user_id, role_code, department_id, granted_by)"
@@ -178,6 +181,7 @@ def assign_role(
 def add_member(
     conn: Connection, company_id: UUID, actor: UUID | None, *, email: str, display_name: str, password: str, title: str | None
 ) -> UUID:
+    """Create a user and a company membership with the base employee role; audited."""
     user_id = uuid4()
     conn.execute(
         text("INSERT INTO core.users (id, email, display_name, password_hash) VALUES (:id, :e, :n, :p)"),
@@ -190,3 +194,42 @@ def add_member(
     assign_role(conn, company_id, user_id, "employee", None, actor)
     audit.record(conn, company_id, actor, "member.added", "user", user_id)
     return user_id
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Create a company and its owner on a new installation (the demo seed is for trying Abteilo only):
+
+        ABTEILO_OWNER_INITIAL_PASSWORD=... python -m abteilo.company --name "Nordwerk AG" --slug nordwerk \
+            --owner-email anna@nordwerk.example --owner-name "Anna Bauer"
+
+    The password comes from the environment, never the command line (shell history, process lists). The owner
+    changes it after the first sign-in and adds members in the console."""
+    import argparse
+    import os
+    import sys
+
+    from abteilo.templates import MAJOR_DEPARTMENTS
+
+    parser = argparse.ArgumentParser(prog="python -m abteilo.company", description="Create a company and its owner.")
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--slug", required=True, help="short lowercase name, e.g. nordwerk")
+    parser.add_argument("--industry", default="other")
+    parser.add_argument("--owner-email", required=True)
+    parser.add_argument("--owner-name", required=True)
+    parser.add_argument("--departments", default=",".join(MAJOR_DEPARTMENTS),
+                        help=f"comma-separated templates (default: {','.join(MAJOR_DEPARTMENTS)})")
+    args = parser.parse_args(argv)
+    password = os.environ.get("ABTEILO_OWNER_INITIAL_PASSWORD", "")
+    if len(password) < 12:
+        sys.exit("Set ABTEILO_OWNER_INITIAL_PASSWORD (at least 12 characters) for the owner's first sign-in.")
+    try:
+        created = create_company(name=args.name, slug=args.slug, industry=args.industry, owner_email=args.owner_email,
+                                 owner_name=args.owner_name, owner_password=password,
+                                 department_templates=[d.strip() for d in args.departments.split(",") if d.strip()])
+    except (Conflict, Invalid) as exc:
+        sys.exit(f"Not created: {exc.message}")
+    print(f"Created {args.name} ({created.company_id}). The owner signs in as {args.owner_email}.")
+
+
+if __name__ == "__main__":
+    main()

@@ -48,6 +48,7 @@ class Principal:
 
 
 def load_grants(conn: Connection, company_id: UUID, user_id: UUID) -> frozenset[Grant]:
+    """All (permission, department) grants of a person from their active role assignments."""
     rows = conn.execute(
         text(
             """

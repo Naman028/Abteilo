@@ -30,6 +30,11 @@ class RateLimited(AppError):
     status_code, code, message = 429, "AUTH_RATE_LIMITED", "Too many attempts. Try again later."
 
 
+class AssistantRateLimited(AppError):
+    status_code, code, message = (429, "ASSISTANT_RATE_LIMITED",
+                                  "Too many questions in a short time. Wait for an answer or try again in a few minutes.")
+
+
 class CsrfRequired(AppError):
     status_code, code, message = 403, "CSRF_REQUIRED", "Missing request header."
 
@@ -59,11 +64,13 @@ def _body(request: Request, code: str, message: str) -> dict:
 
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+    """Return an application error as ``{error: {code, message, request_id}}`` with its status."""
     return JSONResponse(_body(request, exc.code, exc.message), status_code=exc.status_code)
 
 
 async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     # Field locations only; never echo the submitted values.
+    """Return 422 naming the invalid fields only; submitted values are never echoed."""
     fields = sorted({".".join(str(p) for p in e.get("loc", ())[1:]) or "body" for e in exc.errors()})
     return JSONResponse(
         _body(request, "VALIDATION_FAILED", "Invalid fields: " + ", ".join(fields)), status_code=422
@@ -71,4 +78,5 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Return a generic 500 with the request id; exception details are never sent to the client."""
     return JSONResponse(_body(request, "INTERNAL_ERROR", "Unexpected error."), status_code=500)

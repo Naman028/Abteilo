@@ -19,13 +19,26 @@ class Settings(BaseSettings):
     migration_database_url: SecretStr | None = None
 
     session_ttl_hours: int = 12
+    session_idle_minutes: int = 60
+    metrics_token: SecretStr | None = None  # enables /metrics for a monitoring service (Bearer token)
+    # Company sign-in (OpenID Connect, e.g. Microsoft Entra ID with one tenant). All four set = enabled.
+    oidc_issuer: str | None = None  # https://login.microsoftonline.com/<tenant id>/v2.0
+    oidc_client_id: str | None = None
+    oidc_client_secret: SecretStr | None = None
+    oidc_label: str = "Microsoft"
+    public_url: str | None = None  # where people open Abteilo, e.g. https://abteilo.example.com
     cookie_secure: bool = True
-    login_max_failures: int = 5
+    login_max_failures: int = 5  # per email and client address
+    # The model server is shared by the whole company: one person cannot occupy it.
+    assistant_max_runs: int = 60  # model calls per person in the window (a question is about two)
+    assistant_window_minutes: int = 10
+    assistant_max_in_flight: int = 2  # answers being generated at once, per person
     login_window_minutes: int = 15
 
     # Model providers. URLs and keys are server configuration only; model
     # profiles in the database can pick a provider but never a URL or key.
     ollama_url: str = "http://127.0.0.1:11434"
+    vllm_url: str | None = None  # e.g. http://127.0.0.1:8001/v1 - a vLLM server in your own network (local provider)
     openai_compatible_url: str | None = None
     openai_compatible_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
@@ -58,4 +71,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
+    """Settings read from ``ABTEILO_*`` environment variables (and a .env file in development)."""
     return Settings()  # type: ignore[call-arg]

@@ -17,7 +17,7 @@ from pydantic import BaseModel, EmailStr, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from abteilo import audit, company, retention
+from abteilo import audit, company, retention, security
 from abteilo.ai import gateway
 from abteilo.ai.embeddings import get_embedder
 from abteilo.ai.providers import EXTERNAL_PROVIDERS, ChatMessage
@@ -44,11 +44,13 @@ class SettingsView(BaseModel):
     chat_retention_days: Literal[30, 60] | None
     external_ai_enabled: bool
     external_ai_confirmed_at: datetime | None
+    require_mfa: bool = False
 
 
 class UpdateSettings(BaseModel):
     chat_retention_days: Literal[30, 60] | None
     external_ai_enabled: bool
+    require_mfa: bool | None = None   # unchanged when omitted
     # Required to enable external AI: the owner confirms a data processing agreement
     # (Art. 28 GDPR) and transfer assessment exist for the configured provider.
     confirm_processing_agreement: bool = False
@@ -56,7 +58,8 @@ class UpdateSettings(BaseModel):
 
 def _settings(conn) -> SettingsView:
     row = conn.execute(text(
-        "SELECT c.name AS company_name, c.timezone, s.chat_retention_days, s.external_ai_enabled, s.external_ai_confirmed_at"
+        "SELECT c.name AS company_name, c.timezone, s.chat_retention_days, s.external_ai_enabled, s.external_ai_confirmed_at,"
+        " s.require_mfa"
         " FROM core.company_settings s JOIN core.companies c ON c.id = s.company_id"
     )).mappings().one()
     return SettingsView(**row)
@@ -64,6 +67,8 @@ def _settings(conn) -> SettingsView:
 
 @router.get("/settings", response_model=SettingsView)
 def api_get_settings(p: Principal = Depends(current_principal)):
+    """Company settings: external AI, data-processing agreement and chat retention. Requires
+    ``company.settings.manage``."""
     p.require("company.settings.manage")
     with tx(p) as conn:
         return _settings(conn)
@@ -71,6 +76,8 @@ def api_get_settings(p: Principal = Depends(current_principal)):
 
 @router.put("/settings", response_model=SettingsView)
 def api_update_settings(body: UpdateSettings, p: Principal = Depends(current_principal)):
+    """Change company settings. Enabling external AI providers requires confirming the data-processing agreement
+    first (422 otherwise). Requires ``company.settings.manage``."""
     p.require("company.settings.manage")
     if body.external_ai_enabled and not body.confirm_processing_agreement:
         raise Invalid("Confirm the data processing agreement before enabling external AI providers.")
@@ -83,11 +90,93 @@ def api_update_settings(body: UpdateSettings, p: Principal = Depends(current_pri
                  " updated_at = now()"),
             {"r": body.chat_retention_days, "e": body.external_ai_enabled, "u": p.user_id},
         )
+        if body.require_mfa is not None:
+            conn.execute(text("UPDATE core.company_settings SET require_mfa = :m"), {"m": body.require_mfa})
         audit.record(conn, p.company_id, p.user_id, "company.settings_changed", "company", p.company_id, {
             "chat_retention_days": [before.chat_retention_days, body.chat_retention_days],
             "external_ai_enabled": [before.external_ai_enabled, body.external_ai_enabled],
+            "require_mfa": [before.require_mfa, before.require_mfa if body.require_mfa is None else body.require_mfa],
         })
         return _settings(conn)
+
+
+# --- backups -------------------------------------------------------------------------
+# The application never runs a backup itself (its database role deliberately cannot read everything). It records
+# the owner's choices; the backup runner (scripts/backup.sh watch) acts on them and reports back.
+
+RUNNER_STALE_SECONDS = 120
+
+
+class BackupRun(BaseModel):
+    started_at: datetime
+    finished_at: datetime
+    trigger: Literal["automatic", "manual", "pre_migration"]
+    status: Literal["ok", "failed"]
+    file_name: str | None
+    size_bytes: int | None
+    verified_at: datetime | None
+
+
+class BackupStatus(BaseModel):
+    mode: Literal["automatic", "manual"]
+    runner_last_seen_at: datetime | None
+    runner_active: bool
+    open_request: Literal["pending", "running"] | None
+    open_requested_at: datetime | None
+    runs: list[BackupRun]
+
+
+class SetBackupMode(BaseModel):
+    mode: Literal["automatic", "manual"]
+
+
+def _backups(conn) -> BackupStatus:
+    mode = conn.execute(text("SELECT backup_mode FROM core.company_settings")).scalar_one()
+    seen = conn.execute(text("SELECT last_seen_at, last_seen_at > now() - make_interval(secs => :s) FROM core.backup_runner"),
+                        {"s": RUNNER_STALE_SECONDS}).first()
+    req = conn.execute(text("SELECT status, requested_at FROM core.backup_requests WHERE status IN ('pending', 'running')")).first()
+    runs = conn.execute(text("SELECT started_at, finished_at, trigger, status, file_name, size_bytes, verified_at"
+                             " FROM core.backup_runs ORDER BY finished_at DESC LIMIT 15")).mappings()
+    return BackupStatus(mode=mode, runner_last_seen_at=seen[0] if seen else None, runner_active=bool(seen and seen[1]),
+                        open_request=req.status if req else None, open_requested_at=req.requested_at if req else None,
+                        runs=[BackupRun(**r) for r in runs])
+
+
+@router.get("/backups", response_model=BackupStatus)
+def api_backups(p: Principal = Depends(current_principal)):
+    """Backup mode, whether the backup runner is running, an open "Back up now" request and the latest backups.
+    Requires ``company.settings.manage``."""
+    p.require("company.settings.manage")
+    with tx(p) as conn:
+        return _backups(conn)
+
+
+@router.put("/backups/mode", response_model=BackupStatus)
+def api_set_backup_mode(body: SetBackupMode, p: Principal = Depends(current_principal)):
+    """Automatic: one encrypted backup a day. Manual: only when someone presses "Back up now". A backup before a
+    schema migration is always taken. Requires ``company.settings.manage``."""
+    p.require("company.settings.manage")
+    with tx(p) as conn:
+        before = conn.execute(text("SELECT backup_mode FROM core.company_settings")).scalar_one()
+        conn.execute(text("UPDATE core.company_settings SET backup_mode = :m, updated_at = now()"), {"m": body.mode})
+        audit.record(conn, p.company_id, p.user_id, "backup.mode_changed", "company", p.company_id,
+                     {"backup_mode": [before, body.mode]})
+        return _backups(conn)
+
+
+@router.post("/backups/run", response_model=BackupStatus, status_code=202)
+def api_request_backup(p: Principal = Depends(current_principal)):
+    """Ask the backup runner for a backup now (accepted, done within about a minute while the runner runs). 409
+    while one is already waiting or running. Requires ``company.settings.manage``."""
+    p.require("company.settings.manage")
+    try:
+        with tx(p) as conn:
+            conn.execute(text("INSERT INTO core.backup_requests (id, company_id, requested_by)"
+                              " VALUES (gen_random_uuid(), core.current_company_id(), :u)"), {"u": p.user_id})
+            audit.record(conn, p.company_id, p.user_id, "backup.requested", "company", p.company_id)
+            return _backups(conn)
+    except IntegrityError as exc:
+        raise Conflict("A backup is already waiting or running.") from exc
 
 
 class CompanyProfile(BaseModel):
@@ -97,6 +186,7 @@ class CompanyProfile(BaseModel):
 
 @router.put("/company", response_model=CompanyProfile)
 def api_update_company(body: CompanyProfile, p: Principal = Depends(current_principal)):
+    """Change the company's name and timezone. Requires ``company.settings.manage``."""
     p.require("company.settings.manage")
     with tx(p) as conn:
         conn.execute(text("UPDATE core.companies SET name = :n, timezone = :tz WHERE id = core.current_company_id()"),
@@ -147,6 +237,8 @@ FROM core.departments d WHERE {where} ORDER BY d.status, d.name
 
 @router.get("/department-templates", response_model=list[TemplateView])
 def api_templates(p: Principal = Depends(current_principal)):
+    """Department templates the owner can create departments from, with the modules each supports. Requires
+    ``department.manage``."""
     p.require("department.manage")
     return [TemplateView(code=t.code, name=t.name, modules=list(t.modules), tools=list(t.tools))
             for t in DEPARTMENT_TEMPLATES.values()]
@@ -154,6 +246,8 @@ def api_templates(p: Principal = Depends(current_principal)):
 
 @router.get("/departments", response_model=list[DepartmentAdminView])
 def api_departments(p: Principal = Depends(current_principal)):
+    """All departments with template, status, modules and member counts, for the owner console. Managing a
+    department does not grant access to its records. Requires ``department.manage``."""
     p.require("department.manage")
     with tx(p) as conn:
         return [DepartmentAdminView(**r) for r in conn.execute(text(_DEPT_SQL.format(where="true"))).mappings()]
@@ -161,6 +255,7 @@ def api_departments(p: Principal = Depends(current_principal)):
 
 @router.post("/departments", response_model=DepartmentAdminView, status_code=201)
 def api_create_department(body: CreateDepartment, p: Principal = Depends(current_principal)):
+    """Create a department from a template; its default modules are switched on. Requires ``department.manage``."""
     p.require("department.manage")
     with tx(p) as conn:
         dept_id = company.add_department(conn, p.company_id, p.user_id, body.code, body.name, body.template)
@@ -169,6 +264,7 @@ def api_create_department(body: CreateDepartment, p: Principal = Depends(current
 
 @router.patch("/departments/{department_id}", response_model=DepartmentAdminView)
 def api_update_department(department_id: UUID, body: UpdateDepartment, p: Principal = Depends(current_principal)):
+    """Rename a department, or archive or reactivate it. 404 when it does not exist. Requires ``department.manage``."""
     p.require("department.manage")
     with tx(p) as conn:
         changes = body.model_dump(exclude_unset=True, exclude_none=True)
@@ -219,6 +315,7 @@ def api_set_modules(department_id: UUID, body: SetModules, p: Principal = Depend
 
 @router.get("/departments/{department_id}/members", response_model=list[DepartmentMember])
 def api_department_members(department_id: UUID, p: Principal = Depends(current_principal)):
+    """Members holding a role in the department, with their roles. Requires ``department.manage``."""
     p.require("department.manage")
     with tx(p) as conn:
         rows = conn.execute(text(
@@ -295,6 +392,7 @@ _DEPARTMENT_ROLES = {r.code for r in ROLE_TEMPLATES if r.scope == "department"}
 
 @router.get("/members", response_model=list[MemberAdminView])
 def api_members(p: Principal = Depends(current_principal)):
+    """All company members with status, title and role assignments. Requires ``member.manage``."""
     p.require("member.manage")
     with tx(p) as conn:
         return _members(conn)
@@ -332,6 +430,8 @@ def _require_member(conn, user_id: UUID) -> None:
 
 @router.patch("/members/{user_id}", response_model=MemberAdminView)
 def api_update_member(user_id: UUID, body: UpdateMember, p: Principal = Depends(current_principal)):
+    """Change a member's display name, title or status. Nobody changes their own status; disabling signs the person
+    out everywhere and can never remove the last owner. Requires ``member.manage``."""
     p.require("member.manage")
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
     if "status" in changes and user_id == p.user_id:
@@ -365,6 +465,20 @@ def set_member_status(conn, user_id: UUID, status: str) -> None:
         revoke_user_sessions(conn, user_id)
 
 
+@router.post("/members/{user_id}/mfa/reset", status_code=204)
+def api_reset_mfa(user_id: UUID, p: Principal = Depends(current_principal)):
+    """Lost phone: remove a member's two-step sign-in and sign them out everywhere. They set it up again at their next
+    sign-in when the company requires it. Requires ``member.manage``."""
+    p.require("member.manage")
+    if user_id == p.user_id:
+        raise Forbidden("Another administrator must reset your two-step sign-in.")
+    with tx(p) as conn:
+        _require_member(conn, user_id)
+        security.clear_mfa(conn, user_id)
+        revoke_user_sessions(conn, user_id)
+        audit.record(conn, p.company_id, p.user_id, "member.mfa_reset", "user", user_id)
+
+
 @router.post("/members/{user_id}/password", status_code=204)
 def api_reset_password(user_id: UUID, body: ResetPassword, p: Principal = Depends(current_principal)):
     """Sets a new initial password and signs the person out everywhere."""
@@ -388,6 +502,9 @@ def api_assign_department_role(user_id: UUID, body: AssignDepartmentRole, p: Pri
         raise Invalid("Only department roles can be assigned here; use an access request for company roles.")
     with tx(p) as conn:
         _require_member(conn, user_id)
+        if conn.execute(text("SELECT status FROM core.memberships WHERE company_id = core.current_company_id()"
+                             " AND user_id = :u"), {"u": user_id}).scalar() != "active":
+            raise Conflict("Roles can only be given to active members. Reactivate the account first.")
         load_department(conn, body.department_id)
         company.assign_role(conn, p.company_id, user_id, body.role_code, body.department_id, p.user_id)
         audit.record(conn, p.company_id, p.user_id, "member.role_assigned", "user", user_id,
@@ -397,6 +514,8 @@ def api_assign_department_role(user_id: UUID, body: AssignDepartmentRole, p: Pri
 
 @router.delete("/members/{user_id}/roles/{assignment_id}", response_model=MemberAdminView)
 def api_revoke_role(user_id: UUID, assignment_id: UUID, p: Principal = Depends(current_principal)):
+    """Revoke one of a member's role assignments (same rules as IT revocation: nobody revokes their own roles,
+    elevated roles need owner approval, the last owner stays)."""
     with tx(p) as conn:
         if conn.execute(text("SELECT 1 FROM core.role_assignments WHERE id = :a AND user_id = :u"),
                         {"a": assignment_id, "u": user_id}).first() is None:
@@ -406,7 +525,7 @@ def api_revoke_role(user_id: UUID, assignment_id: UUID, p: Principal = Depends(c
 
 
 # --- models and routing ----------------------------------------------------------------
-Provider = Literal["ollama", "openai_compatible", "anthropic"]
+Provider = Literal["ollama", "vllm", "openai_compatible", "anthropic"]
 ModelName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")]
 
 
@@ -420,6 +539,7 @@ class ModelProfileView(BaseModel):
     temperature: Decimal
     enabled: bool
     external: bool
+    fallback_code: str | None = None
 
 
 class CreateModelProfile(BaseModel):
@@ -469,7 +589,7 @@ class ModelTestResult(BaseModel):
 
 def _profiles(conn) -> list[ModelProfileView]:
     rows = conn.execute(text("SELECT code, display_name, provider, model_name, purpose, max_output_tokens, temperature,"
-                             " enabled FROM core.model_profiles ORDER BY code")).mappings()
+                             " enabled, fallback_code FROM core.model_profiles ORDER BY code")).mappings()
     return [ModelProfileView(**r, external=r["provider"] in EXTERNAL_PROVIDERS) for r in rows]
 
 
@@ -484,6 +604,7 @@ def _routes(conn) -> list[RouteView]:
 
 @router.get("/models", response_model=list[ModelProfileView])
 def api_models(p: Principal = Depends(current_principal)):
+    """Configured AI model profiles. Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         return _profiles(conn)
@@ -491,6 +612,7 @@ def api_models(p: Principal = Depends(current_principal)):
 
 @router.post("/models", response_model=ModelProfileView, status_code=201)
 def api_create_model(body: CreateModelProfile, p: Principal = Depends(current_principal)):
+    """Add an AI model profile. 409 when the code is already used. Requires ``model.manage``."""
     p.require("model.manage")
     try:
         with tx(p) as conn:
@@ -508,6 +630,8 @@ def api_create_model(body: CreateModelProfile, p: Principal = Depends(current_pr
 
 @router.patch("/models/{code}", response_model=ModelProfileView)
 def api_update_model(code: Code, body: UpdateModelProfile, p: Principal = Depends(current_principal)):
+    """Change a model profile (name, model, purpose, output limit, temperature, enabled); only the fields sent. 404
+    when it does not exist. Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         changes = body.model_dump(exclude_unset=True, exclude_none=True)
@@ -524,8 +648,43 @@ def api_update_model(code: Code, body: UpdateModelProfile, p: Principal = Depend
         return profile
 
 
+class SetFallback(BaseModel):
+    fallback_code: Code | None = None
+
+
+@router.put("/models/{code}/fallback", response_model=ModelProfileView)
+def api_set_fallback(code: Code, body: SetFallback, p: Principal = Depends(current_principal)):
+    """Choose the model to use while this one is unavailable (null: none). Refused when it would point to itself,
+    make a loop or a chain longer than 3. Requires ``model.manage``."""
+    p.require("model.manage")
+    with tx(p) as conn:
+        fallbacks = dict(conn.execute(text("SELECT code, fallback_code FROM core.model_profiles FOR UPDATE")).all())
+        if code not in fallbacks or (body.fallback_code is not None and body.fallback_code not in fallbacks):
+            raise NotFound()
+        fallbacks[code] = body.fallback_code
+        chain, cur = [code], body.fallback_code
+        while cur is not None:
+            if cur in chain:
+                raise Invalid("This fallback would make a loop.", code="MODEL_FALLBACK_LOOP")
+            chain.append(cur)
+            cur = fallbacks[cur]
+        # Every chain that runs through this profile must stay within the gateway's limit.
+        for start in fallbacks:
+            length, cur = 0, start
+            while cur is not None and length <= gateway.MAX_CHAIN:
+                length, cur = length + 1, fallbacks[cur]
+            if length > gateway.MAX_CHAIN:
+                raise Invalid(f"A fallback chain can hold at most {gateway.MAX_CHAIN} models.", code="MODEL_FALLBACK_TOO_LONG")
+        conn.execute(text("UPDATE core.model_profiles SET fallback_code = :f, updated_at = now() WHERE code = :c"),
+                     {"f": body.fallback_code, "c": code})
+        audit.record(conn, p.company_id, p.user_id, "model.fallback_set", "model_profile", code,
+                     {"fallback_code": body.fallback_code})
+        return next(m for m in _profiles(conn) if m.code == code)
+
+
 @router.get("/model-routes", response_model=list[RouteView])
 def api_routes(p: Principal = Depends(current_principal)):
+    """Which model profile answers which department and task class. Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         return _routes(conn)
@@ -533,6 +692,7 @@ def api_routes(p: Principal = Depends(current_principal)):
 
 @router.put("/model-routes", response_model=list[RouteView])
 def api_set_route(body: SetRoute, p: Principal = Depends(current_principal)):
+    """Route a department's task class (general or heavy) to a model profile. Requires ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         if body.department_id is not None:
@@ -562,8 +722,20 @@ def api_reset_route(department_id: UUID, task_class: Literal["general", "heavy"]
         return _routes(conn)
 
 
+def _vllm_status(settings) -> ProviderStatus:
+    if not settings.vllm_url:
+        return ProviderStatus(provider="vllm", configured=False, reachable=None, installed_models=[])
+    try:
+        r = httpx.get(f"{settings.vllm_url.rstrip('/')}/models", timeout=3)
+        models = sorted(m["id"] for m in r.json().get("data", []))[:100] if r.status_code == 200 else []
+        return ProviderStatus(provider="vllm", configured=True, reachable=r.status_code == 200, installed_models=models)
+    except (httpx.HTTPError, ValueError):
+        return ProviderStatus(provider="vllm", configured=True, reachable=False, installed_models=[])
+
+
 @router.get("/model-providers", response_model=list[ProviderStatus])
 def api_providers(p: Principal = Depends(current_principal)):
+    """Reachability and configuration status of each AI provider. Requires ``model.manage``."""
     p.require("model.manage")
     settings = get_settings()
     installed: list[str] = []
@@ -576,6 +748,7 @@ def api_providers(p: Principal = Depends(current_principal)):
         reachable = False
     return [
         ProviderStatus(provider="ollama", configured=True, reachable=reachable, installed_models=installed),
+        _vllm_status(settings),
         ProviderStatus(provider="openai_compatible", configured=bool(settings.openai_compatible_url and settings.openai_compatible_api_key),
                        reachable=None, installed_models=[]),
         ProviderStatus(provider="anthropic", configured=settings.anthropic_api_key is not None, reachable=None, installed_models=[]),
@@ -588,6 +761,8 @@ class _Ping(BaseModel):
 
 @router.post("/models/{code}/test", response_model=ModelTestResult)
 def api_test_model(code: Code, p: Principal = Depends(current_principal)):
+    """Send a short test prompt to a model profile and report latency or a safe error code. Requires
+    ``model.manage``."""
     p.require("model.manage")
     with tx(p) as conn:
         row = conn.execute(text("SELECT code, display_name, provider, model_name, temperature, external_ai_enabled"
@@ -620,6 +795,8 @@ class UsageRow(BaseModel):
 
 @router.get("/usage", response_model=list[UsageRow])
 def api_usage(days: int = Query(7, ge=1, le=90), p: Principal = Depends(current_principal)):
+    """AI calls per day, department and profile for the last ``days`` days (1-90): runs, errors, tokens and average
+    latency. No message content. Requires ``ai.usage.read``."""
     p.require("ai.usage.read")
     with tx(p) as conn:
         rows = conn.execute(text(
@@ -669,6 +846,8 @@ class PurgeView(BaseModel):
 
 @router.get("/data", response_model=DataInventory)
 def api_data(p: Principal = Depends(current_principal)):
+    """Data inventory per department: documents, projects, tasks, purchase requests and document indexing status.
+    Requires ``company.settings.manage``."""
     p.require("company.settings.manage")
     with tx(p) as conn:
         depts = conn.execute(text(
@@ -725,6 +904,8 @@ def api_retry_index(p: Principal = Depends(current_principal)):
 
 @router.post("/retention/run", response_model=PurgeView)
 def api_run_retention(p: Principal = Depends(current_principal)):
+    """Run the retention purge now (expired chats, reports and logs) and report what was deleted. Requires
+    ``company.settings.manage``."""
     p.require("company.settings.manage")
     result = retention.purge_company(p.company_id, p.user_id)
     return PurgeView(retention_days=result.retention_days, conversations_deleted=result.conversations_deleted,
@@ -749,6 +930,8 @@ def api_audit(
     limit: int = Query(100, ge=1, le=500),
     p: Principal = Depends(current_principal),
 ):
+    """Audit events, newest first, optionally by action prefix; page with ``before_id`` (up to 500 per page).
+    Requires ``audit.read``."""
     p.require("audit.read")
     with tx(p) as conn:
         rows = conn.execute(text(

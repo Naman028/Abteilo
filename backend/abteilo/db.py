@@ -17,6 +17,7 @@ _engine: Engine | None = None
 
 
 def configure_engine(url: str) -> Engine:
+    """Create the connection pool for ``url``, replacing any existing one."""
     global _engine
     if _engine is not None:
         _engine.dispose()
@@ -33,6 +34,7 @@ def set_clause(changes: dict) -> str:
 
 
 def get_engine() -> Engine:
+    """The process-wide connection pool, created on first use from the configured database URL."""
     if _engine is None:
         return configure_engine(get_settings().database_url.get_secret_value())
     return _engine
@@ -44,6 +46,8 @@ def transaction(
     user_id: UUID | None = None,
     retention_job: bool = False,
 ) -> Iterator[Connection]:
+    """One database transaction with the tenant context (company, user) set for row-level security. Commits on
+    success and rolls back on any exception."""
     with get_engine().begin() as conn:
         conn.execute(
             text(
