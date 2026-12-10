@@ -1,4 +1,12 @@
-"""Engineering: projects and tasks."""
+"""Engineering: projects and their tasks.
+
+- Projects belong to one department; reading needs ``engineering.project.read`` there, creating
+  projects and changing their status needs ``engineering.project.manage``.
+- Tasks need ``engineering.task.write`` in the project's department. Assignees must be active members.
+- A project marked ``done`` or ``archived`` is closed: it takes no new tasks, and tasks of an archived
+  project can no longer be edited (reopen the project first by setting it to ``active``).
+- Project codes are unique per company (database constraint).
+"""
 
 from datetime import date, datetime
 from typing import Annotated, Literal
@@ -12,7 +20,7 @@ from abteilo import audit
 from abteilo.authz import Principal
 from abteilo.db import set_clause
 from abteilo.deps import current_principal, load_department, tx
-from abteilo.errors import Invalid, NotFound
+from abteilo.errors import Conflict, Invalid, NotFound
 
 router = APIRouter(prefix="/api/engineering", tags=["engineering"])
 
@@ -77,6 +85,7 @@ GROUP BY p.id ORDER BY p.code LIMIT 200
 
 
 def list_projects(conn: Connection, p: Principal, department_id: UUID) -> list[ProjectView]:
+    """The department's projects with open and blocked task counts."""
     p.require("engineering.project.read", department_id)
     rows = conn.execute(text(_PROJECT_SQL.format(where="p.department_id = :d")), {"d": department_id}).mappings()
     return [ProjectView(**r) for r in rows]
@@ -101,14 +110,24 @@ def get_project(conn: Connection, p: Principal, project_ref: str | UUID) -> tupl
     return project, [TaskView(**t) for t in tasks]
 
 
-def _project_department(conn: Connection, project_id: UUID) -> UUID:
-    dept = conn.execute(text("SELECT department_id FROM core.projects WHERE id = :p"), {"p": project_id}).scalar()
-    if dept is None:
+CLOSED_FOR_NEW_TASKS = ("done", "archived")
+
+
+def _project_row(conn: Connection, project_id: UUID):
+    """The project's department and status, or 404."""
+    row = conn.execute(text("SELECT department_id, status FROM core.projects WHERE id = :p"), {"p": project_id}).first()
+    if row is None:
         raise NotFound()
-    return dept
+    return row
+
+
+def _project_department(conn: Connection, project_id: UUID) -> UUID:
+    """The department that owns the project (permission checks are made against it), or 404."""
+    return _project_row(conn, project_id).department_id
 
 
 def _require_member(conn: Connection, user_id: UUID | None) -> None:
+    """Refuses (422) an assignee who is not an active member of the company; None means unassigned."""
     if user_id is not None and not conn.execute(
         text("SELECT 1 FROM core.memberships WHERE company_id = core.current_company_id() AND user_id = :u AND status = 'active'"),
         {"u": user_id},
@@ -118,6 +137,7 @@ def _require_member(conn: Connection, user_id: UUID | None) -> None:
 
 @router.get("/{department_id}/projects", response_model=list[ProjectView])
 def api_list_projects(department_id: UUID, p: Principal = Depends(current_principal)):
+    """Projects of an engineering department."""
     with tx(p) as conn:
         load_department(conn, department_id, "projects")
         return list_projects(conn, p, department_id)
@@ -125,6 +145,7 @@ def api_list_projects(department_id: UUID, p: Principal = Depends(current_princi
 
 @router.post("/{department_id}/projects", response_model=ProjectView, status_code=201)
 def api_create_project(department_id: UUID, body: CreateProject, p: Principal = Depends(current_principal)):
+    """Create a project. 422 when the code is already used in the company."""
     with tx(p) as conn:
         load_department(conn, department_id, "projects")
         p.require("engineering.project.manage", department_id)
@@ -145,6 +166,7 @@ def api_create_project(department_id: UUID, body: CreateProject, p: Principal = 
 
 @router.patch("/projects/{project_id}", response_model=ProjectView)
 def api_set_project_status(project_id: UUID, body: SetProjectStatus, p: Principal = Depends(current_principal)):
+    """Change a project's status (planned, active, blocked, done, archived)."""
     with tx(p) as conn:
         p.require("engineering.project.manage", _project_department(conn, project_id))
         conn.execute(
@@ -156,14 +178,19 @@ def api_set_project_status(project_id: UUID, body: SetProjectStatus, p: Principa
 
 @router.get("/projects/{project_id}/tasks", response_model=list[TaskView])
 def api_list_tasks(project_id: UUID, p: Principal = Depends(current_principal)):
+    """Tasks of a project, by status then creation time."""
     with tx(p) as conn:
         return get_project(conn, p, project_id)[1]
 
 
 @router.post("/projects/{project_id}/tasks", response_model=TaskView, status_code=201)
 def api_create_task(project_id: UUID, body: CreateTask, p: Principal = Depends(current_principal)):
+    """Add a task. 409 when the project is done or archived; 422 when the assignee is not an active member."""
     with tx(p) as conn:
-        p.require("engineering.task.write", _project_department(conn, project_id))
+        project = _project_row(conn, project_id)
+        p.require("engineering.task.write", project.department_id)
+        if project.status in CLOSED_FOR_NEW_TASKS:
+            raise Conflict(f"This project is {project.status}; reopen it before adding tasks.")
         _require_member(conn, body.assignee_id)
         task_id = uuid4()
         conn.execute(
@@ -180,11 +207,15 @@ def api_create_task(project_id: UUID, body: CreateTask, p: Principal = Depends(c
 
 @router.patch("/tasks/{task_id}", response_model=TaskView)
 def api_update_task(task_id: UUID, body: UpdateTask, p: Principal = Depends(current_principal)):
+    """Change a task's status, assignee or due date (only the fields sent). 409 for tasks of an archived project."""
     with tx(p) as conn:
         project_id = conn.execute(text("SELECT project_id FROM core.tasks WHERE id = :t"), {"t": task_id}).scalar()
         if project_id is None:
             raise NotFound()
-        p.require("engineering.task.write", _project_department(conn, project_id))
+        project = _project_row(conn, project_id)
+        p.require("engineering.task.write", project.department_id)
+        if project.status == "archived":
+            raise Conflict("This project is archived; reopen it before changing its tasks.")
         changes = body.model_dump(exclude_unset=True)
         if "assignee_id" in changes:
             _require_member(conn, changes["assignee_id"])

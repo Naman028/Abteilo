@@ -83,7 +83,7 @@ ROLE_TEMPLATES: tuple[RoleTemplate, ...] = (
     RoleTemplate("department_editor", "Department editor", "department", (*_MEMBER, "documents.write")),
     RoleTemplate(
         "department_lead", "Department lead", "department",
-        (*_MEMBER, "documents.write", "documents.confidential.read"),
+        (*_MEMBER, "documents.write", "documents.confidential.read", "purchase.signoff"),
     ),
     RoleTemplate(
         "engineering_contributor", "Engineering contributor", "department",
@@ -92,7 +92,7 @@ ROLE_TEMPLATES: tuple[RoleTemplate, ...] = (
     RoleTemplate(
         "engineering_lead", "Engineering lead", "department",
         (*_MEMBER, "documents.write", "documents.confidential.read", "engineering.project.read",
-         "engineering.task.write", "engineering.project.manage"),
+         "engineering.task.write", "engineering.project.manage", "purchase.signoff"),
     ),
     RoleTemplate(
         "finance_analyst", "Finance analyst", "department",

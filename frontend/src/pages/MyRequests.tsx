@@ -2,6 +2,7 @@ import { FormEvent, useState } from "react";
 import { api, currentPeriod, day, euro } from "../api";
 import { PageHeader } from "../components/ui";
 import { useAction, useLoad, useMe } from "../hooks";
+import { RequestLinks } from "./panels/Finance";
 import type { LeaveSummary, PurchaseRequest } from "../types";
 
 export default function MyRequests() {
@@ -12,20 +13,20 @@ export default function MyRequests() {
 
   return (
     <div className="stack">
-      <PageHeader crumbs={[{ label: "Home", to: "/" }, { label: "My requests" }]} title="My requests"
+      <PageHeader crumbs={[{ label: "Today", to: "/" }, { label: "My requests" }]} title="My requests"
                   description="Your purchase and leave requests, and where each one stands." />
       {error && <div className="error">{error}</div>}
       <div className="grid two">
         <div className="card">
           <h2>Purchase requests</h2>
-          {me.workspaces.length > 0 ? <NewPurchase onDone={purchases.reload} /> :
+          {me.workspaces.length > 0 ? <NewPurchase mine={purchases.data ?? []} onDone={purchases.reload} /> :
             <p className="empty">You need a department to request purchases.</p>}
           <table style={{ marginTop: 12 }}>
             <tbody>
               {(purchases.data ?? []).map((p) => (
                 <tr key={p.id}>
                   <td><strong>{p.title}</strong><div className="sub">{p.department_name} · {p.period}</div>
-                    {p.decision_note && <div className="sub">Note: {p.decision_note}</div>}</td>
+                    {p.decision_note && <div className="sub">Note: {p.decision_note}</div>}<RequestLinks r={p} /></td>
                   <td className="num">{euro(p.amount_cents)}</td>
                   <td><span className={`badge ${p.status}`}>{p.status}</span></td>
                   <td>{p.status === "submitted" &&
@@ -66,9 +67,12 @@ export default function MyRequests() {
   );
 }
 
-function NewPurchase({ onDone }: { onDone: () => void }) {
+function NewPurchase({ mine, onDone }: { mine: PurchaseRequest[]; onDone: () => void }) {
   const { me } = useMe();
   const [dept, setDept] = useState(me.workspaces[0]?.department_id ?? "");
+  const [replaces, setReplaces] = useState("");
+  // A request can replace an approved request of the same department and period (finance sees the link).
+  const replaceable = mine.filter((r) => r.status === "approved" && r.department_id === dept && r.period === currentPeriod());
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [why, setWhy] = useState("");
@@ -78,8 +82,9 @@ function NewPurchase({ onDone }: { onDone: () => void }) {
     const cents = Math.round(parseFloat(amount.replace(",", ".")) * 100);
     if (await run(() => api.post("/api/purchase-requests", {
       department_id: dept, title, justification: why, amount_cents: cents, period: currentPeriod(),
+      supersedes_id: replaces || null,
     }))) {
-      setTitle(""); setAmount(""); setWhy("");
+      setTitle(""); setAmount(""); setWhy(""); setReplaces("");
       onDone();
     }
   };
@@ -94,6 +99,15 @@ function NewPurchase({ onDone }: { onDone: () => void }) {
         <label>Item<input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={2} /></label>
         <label>Amount (EUR)<input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" required /></label>
       </div>
+      {replaceable.length > 0 && (
+        <label>Replaces (optional)
+          <select value={replaces} onChange={(e) => setReplaces(e.target.value)}>
+            <option value="">Nothing, this is a new purchase</option>
+            {replaceable.map((r) => <option key={r.id} value={r.id}>{r.title} ({euro(r.amount_cents)})</option>)}
+          </select>
+          <span className="sub">When this request is approved, the one it replaces is revoked and its amount freed.</span>
+        </label>
+      )}
       <label>Justification<textarea value={why} onChange={(e) => setWhy(e.target.value)} required /></label>
       <button className="primary" disabled={busy}>Submit for {currentPeriod()}</button>
       {error && <div className="error">{error}</div>}

@@ -13,6 +13,17 @@ export default function Finance({ ws }: { ws: Workspace }) {
   const canApprove = ws.permissions.includes("finance.purchase.approve");
   const canManage = ws.permissions.includes("finance.budget.manage");
 
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const revoke = async (id: string) => {
+    if (await run(() => api.post(`/api/finance/${ws.department_id}/purchase-requests/${id}/revoke`, { reason }))) {
+      setRevoking(null);
+      setReason("");
+      requests.reload();
+      budgets.reload();
+    }
+  };
+
   const decide = async (id: string, decision: Decision) => {
     if (await run(() => api.post(`/api/finance/${ws.department_id}/purchase-requests/${id}/decision`, { decision }))) {
       requests.reload();
@@ -52,7 +63,8 @@ export default function Finance({ ws }: { ws: Workspace }) {
             <tbody>
               {(requests.data ?? []).map((r) => (
                 <tr key={r.id}>
-                  <td><strong>{r.title}</strong><div className="sub" style={{ fontSize: "0.82rem" }}>{r.justification}</div></td>
+                  <td><strong>{r.title}</strong><div className="sub" style={{ fontSize: "0.82rem" }}>{r.justification}</div>
+                    <RequestLinks r={r} /></td>
                   <td>{r.department_name}<div className="sub">{r.period}</div></td>
                   <td>{r.requester_name}<div className="sub">{day(r.created_at)}</div></td>
                   <td className="num">{euro(r.amount_cents)}</td>
@@ -60,6 +72,20 @@ export default function Finance({ ws }: { ws: Workspace }) {
                   <td>
                     {canApprove && r.status === "submitted" && r.requested_by !== me.user_id && (
                       <DecisionButtons busy={busy} onDecide={(d) => decide(r.id, d)} />
+                    )}
+                    {canApprove && r.status === "approved" && r.requested_by !== me.user_id && revoking !== r.id && (
+                      <button className="small" disabled={busy} onClick={() => { setRevoking(r.id); setReason(""); }}>Revoke</button>
+                    )}
+                    {revoking === r.id && (
+                      <form className="form" onSubmit={(e) => { e.preventDefault(); revoke(r.id); }}>
+                        <label>Reason (say whether anything was already ordered or paid)
+                          <textarea value={reason} onChange={(e) => setReason(e.target.value)} required minLength={10} maxLength={2000} />
+                        </label>
+                        <div className="row">
+                          <button className="primary small" disabled={busy}>Revoke approval</button>
+                          <button type="button" className="small" onClick={() => setRevoking(null)}>Keep</button>
+                        </div>
+                      </form>
                     )}
                   </td>
                 </tr>
@@ -69,6 +95,19 @@ export default function Finance({ ws }: { ws: Workspace }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Revocation and replacement details shared by the finance queue and the requester's list. */
+export function RequestLinks({ r }: { r: PurchaseRequest }) {
+  return (
+    <>
+      {r.supersedes_title && <div className="sub">Replaces: {r.supersedes_title}</div>}
+      {r.superseded_by_id && r.status !== "revoked" && <div className="sub">A replacement request is open</div>}
+      {r.status === "revoked" && (
+        <div className="sub">Revoked {day(r.revoked_at)}{r.revoked_by_name ? ` by ${r.revoked_by_name}` : ""}: {r.revoke_reason}</div>
+      )}
+    </>
   );
 }
 

@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import IntegrityError
 
 from abteilo import audit
 from abteilo.authz import Principal
@@ -20,6 +21,8 @@ from abteilo.deps import current_principal, load_department, tx
 from abteilo.errors import Conflict, Forbidden, Invalid, NotFound
 
 router = APIRouter(prefix="/api", tags=["it"])
+
+AccessStatus = Literal["proposed", "approved", "rejected"]
 
 
 class RoleView(BaseModel):
@@ -40,7 +43,7 @@ class AccessRequestView(BaseModel):
     department_id: UUID | None
     department_name: str | None
     justification: str
-    status: Literal["proposed", "approved", "rejected"]
+    status: AccessStatus
     proposed_by: UUID
     proposer_name: str
     proposer_active: bool = True
@@ -77,6 +80,7 @@ class AssignmentView(BaseModel):
 
 
 def role_catalog(conn: Connection) -> list[RoleView]:
+    """Every role with its scope, whether it is elevated, and its permissions."""
     rows = conn.execute(
         text("SELECT r.code, r.name, r.scope, r.elevated, coalesce(array_agg(rp.permission_code ORDER BY rp.permission_code)"
              " FILTER (WHERE rp.permission_code IS NOT NULL), '{}') AS permissions"
@@ -100,10 +104,12 @@ WHERE {where} ORDER BY ar.created_at DESC LIMIT 200
 
 
 def can_view_access(p: Principal, it_department_id: UUID) -> bool:
+    """True for IT proposers of this department and company-wide security approvers."""
     return p.can("it.access.propose", it_department_id) or p.has_company_wide("it.access.approve")
 
 
 def list_access_requests(conn: Connection, p: Principal, it_department_id: UUID, status: str | None) -> list[AccessRequestView]:
+    """Access proposals, optionally filtered by status. 403 for anyone else."""
     if not can_view_access(p, it_department_id):
         raise Forbidden()
     rows = conn.execute(text(_AR_SQL.format(where="(CAST(:s AS text) IS NULL OR ar.status = :s)")), {"s": status}).mappings()
@@ -120,6 +126,7 @@ def _one(conn: Connection, request_id: UUID) -> AccessRequestView:
 @router.get("/directory", response_model=list[MemberView])
 def api_directory(p: Principal = Depends(current_principal)):
     # Minimal directory for pickers: no emails, no personal details (data minimisation).
+    """Active members (name and title only) for pickers. No emails or personal details."""
     with tx(p) as conn:
         rows = conn.execute(
             text("SELECT m.user_id, u.display_name, m.title FROM core.memberships m JOIN core.users u ON u.id = m.user_id"
@@ -130,6 +137,7 @@ def api_directory(p: Principal = Depends(current_principal)):
 
 @router.get("/it/{department_id}/roles", response_model=list[RoleView])
 def api_roles(department_id: UUID, p: Principal = Depends(current_principal)):
+    """The role catalog, for people who may propose or approve access."""
     with tx(p) as conn:
         load_department(conn, department_id, "it")
         if not can_view_access(p, department_id):
@@ -139,6 +147,7 @@ def api_roles(department_id: UUID, p: Principal = Depends(current_principal)):
 
 @router.get("/it/{department_id}/assignments", response_model=list[AssignmentView])
 def api_assignments(department_id: UUID, p: Principal = Depends(current_principal)):
+    """All active role assignments, for people who may propose or approve access."""
     with tx(p) as conn:
         load_department(conn, department_id, "it")
         if not can_view_access(p, department_id):
@@ -153,7 +162,9 @@ def api_assignments(department_id: UUID, p: Principal = Depends(current_principa
 
 
 @router.get("/it/{department_id}/access-requests", response_model=list[AccessRequestView])
-def api_list_access_requests(department_id: UUID, status: str | None = None, p: Principal = Depends(current_principal)):
+def api_list_access_requests(department_id: UUID, status: AccessStatus | None = None,
+                             p: Principal = Depends(current_principal)):
+    """Access proposals, newest first, optionally filtered by status (IT proposers and security approvers)."""
     with tx(p) as conn:
         load_department(conn, department_id, "it")
         return list_access_requests(conn, p, department_id, status)
@@ -161,6 +172,11 @@ def api_list_access_requests(department_id: UUID, status: str | None = None, p: 
 
 @router.post("/it/{department_id}/access-requests", response_model=AccessRequestView, status_code=201)
 def api_propose_access(department_id: UUID, body: ProposeAccess, p: Principal = Depends(current_principal)):
+    """Propose a role change for a member (``it.access.propose``). Nothing changes until another person approves.
+
+    422 when the role's scope and the department do not match. 409 when the target is not an active
+    member, already holds the role, or the same change is already waiting for approval (the last
+    one is also a unique index, so two simultaneous identical proposals yield one)."""
     with tx(p) as conn:
         load_department(conn, department_id, "it")
         p.require("it.access.propose", department_id)
@@ -169,13 +185,28 @@ def api_propose_access(department_id: UUID, body: ProposeAccess, p: Principal = 
             raise Invalid("Department roles need a department; company roles must not have one.")
         if body.department_id is not None:
             load_department(conn, body.department_id)
+        if conn.execute(text("SELECT 1 FROM core.memberships m JOIN core.users u ON u.id = m.user_id"
+                             " WHERE m.company_id = core.current_company_id() AND m.user_id = :t"
+                             " AND m.status = 'active' AND u.status = 'active'"), {"t": body.target_user_id}).first() is None:
+            raise Conflict("Access can only be proposed for an active member.")
+        same_scope = "role_code = :r AND department_id IS NOT DISTINCT FROM CAST(:d AS uuid)"
+        params = {"t": body.target_user_id, "r": body.role_code, "d": body.department_id}
+        if conn.execute(text(f"SELECT 1 FROM core.role_assignments WHERE user_id = :t AND {same_scope}"
+                             " AND revoked_at IS NULL"), params).first():
+            raise Conflict("This person already holds this role.")
+        if conn.execute(text(f"SELECT 1 FROM core.access_requests WHERE target_user_id = :t AND {same_scope}"
+                             " AND status = 'proposed'"), params).first():
+            raise Conflict("The same change is already waiting for approval.")
         request_id = uuid4()
-        conn.execute(
-            text("INSERT INTO core.access_requests (id, company_id, target_user_id, role_code, department_id,"
-                 " justification, proposed_by) VALUES (:id, core.current_company_id(), :t, :r, :d, :j, :u)"),
-            {"id": request_id, "t": body.target_user_id, "r": body.role_code, "d": body.department_id,
-             "j": body.justification, "u": p.user_id},
-        )
+        try:
+            conn.execute(
+                text("INSERT INTO core.access_requests (id, company_id, target_user_id, role_code, department_id,"
+                     " justification, proposed_by) VALUES (:id, core.current_company_id(), :t, :r, :d, :j, :u)"),
+                {"id": request_id, "t": body.target_user_id, "r": body.role_code, "d": body.department_id,
+                 "j": body.justification, "u": p.user_id},
+            )
+        except IntegrityError as exc:   # the same proposal was committed concurrently
+            raise Conflict("The same change is already waiting for approval.") from exc
         audit.record(conn, p.company_id, p.user_id, "it.access_proposed", "access_request", request_id,
                      {"role": body.role_code, "target": str(body.target_user_id)})
         return _one(conn, request_id)
@@ -246,6 +277,7 @@ def revoke_assignment(conn: Connection, p: Principal, assignment_id: UUID) -> No
 
 @router.post("/it/assignments/{assignment_id}/revoke", response_model=AssignmentView)
 def api_revoke_assignment(assignment_id: UUID, p: Principal = Depends(current_principal)):
+    """Revoke a role assignment (see ``revoke_assignment`` for the rules)."""
     with tx(p) as conn:
         revoke_assignment(conn, p, assignment_id)
         result = conn.execute(

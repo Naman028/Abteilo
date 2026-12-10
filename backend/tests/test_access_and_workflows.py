@@ -159,3 +159,15 @@ def test_owner_manages_people_departments_and_routes(login):
     routes = owner.delete("/api/admin/model-routes", params={"department_id": eng, "task_class": "heavy"}).json()
     assert all(r["department_id"] is None for r in routes)
     assert owner.get("/api/admin/audit.csv").headers["content-type"].startswith("text/csv")
+
+
+def test_hr_keeps_a_record_of_decided_leave(login):
+    jonas, mila = login("jonas.becker@bina.example"), login("mila.hoffmann@bina.example")
+    hr = department_id(mila, "Human Resources")
+    leave = jonas.post("/api/hr/leave-requests", json={"start_date": "2026-12-01", "end_date": "2026-12-02"}).json()
+    assert mila.post(f"/api/hr/{hr}/leave-requests/{leave['id']}/decision", json={"decision": "approve"}).status_code == 200
+    # Decided leave leaves the pending queue but stays in the full record, which only HR approvers may read.
+    assert leave["id"] not in {r["id"] for r in mila.get(f"/api/hr/{hr}/leave-requests").json()}
+    record = {r["id"]: r["status"] for r in mila.get(f"/api/hr/{hr}/leave-requests", params={"scope": "all"}).json()}
+    assert record[leave["id"]] == "approved"
+    assert jonas.get(f"/api/hr/{hr}/leave-requests", params={"scope": "all"}).status_code == 403

@@ -51,7 +51,7 @@ export default function Engineering({ ws }: { ws: Workspace }) {
   );
 }
 
-function NewProject({ departmentId, onCreated }: { departmentId: string; onCreated: () => void }) {
+export function NewProject({ departmentId, onCreated }: { departmentId: string; onCreated: () => void }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const { busy, error, run } = useAction();
@@ -73,7 +73,7 @@ function NewProject({ departmentId, onCreated }: { departmentId: string; onCreat
   );
 }
 
-function ProjectDetail({ project, members, canManage, canWrite, onChanged }: {
+export function ProjectDetail({ project, members, canManage, canWrite, onChanged }: {
   project: Project; members: Member[]; canManage: boolean; canWrite: boolean; onChanged: () => void;
 }) {
   const tasks = useLoad<Task[]>(`/api/engineering/projects/${project.id}/tasks`);
