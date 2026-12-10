@@ -22,6 +22,8 @@ class PurgeResult:
 
 
 def purge_company(company_id: UUID, actor_user_id: UUID | None = None) -> PurgeResult:
+    """Delete one company's data past its retention period (graph read log after 90 days, expired reports, chats
+    past the company's chat retention). Each purge is audited."""
     with transaction(company_id, actor_user_id, retention_job=True) as conn:
         reads = conn.execute(text("DELETE FROM core.graph_read_log WHERE occurred_at < now() - interval '90 days'")).rowcount
         if reads:
@@ -50,6 +52,7 @@ def purge_company(company_id: UUID, actor_user_id: UUID | None = None) -> PurgeR
 
 
 def purge_all() -> list[PurgeResult]:
+    """Run ``purge_company`` for every company."""
     with transaction() as conn:
         company_ids = conn.execute(text("SELECT DISTINCT company_id FROM core.memberships")).scalars().all()
     return [purge_company(cid) for cid in company_ids]

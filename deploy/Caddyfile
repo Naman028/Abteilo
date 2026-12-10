@@ -1,0 +1,8 @@
+# HTTPS in front of Abteilo. Caddy obtains and renews the certificate for ABTEILO_DOMAIN by itself (Let's Encrypt;
+# for "localhost" its own local certificate authority). The API sets its own security headers; HSTS belongs here
+# because only the proxy knows the site is always HTTPS.
+{$ABTEILO_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy api:8000
+}

@@ -1,0 +1,87 @@
+# Production additions on top of docker-compose.yml (see docs/DEPLOYMENT.md):
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# - proxy: HTTPS on ports 80/443 with automatic certificates (Caddy); the only service reachable from outside.
+# - backup-pre: an encrypted backup before migrations run (every start, so every update); migrate waits for it.
+# - backup: the backup runner (daily backups when the owner chose automatic, "Back up now", weekly restore check).
+# - The API trusts X-Forwarded-For only from the proxy's fixed address, so sign-in limits see real clients.
+name: abteilo
+
+services:
+  proxy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports: ["${ABTEILO_HTTP_PUBLIC_PORT:-80}:80", "${ABTEILO_HTTPS_PORT:-443}:443", "${ABTEILO_HTTPS_PORT:-443}:443/udp"]
+    environment:
+      ABTEILO_DOMAIN: ${ABTEILO_DOMAIN:?set ABTEILO_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: 172.30.0.10
+    depends_on:
+      api: { condition: service_started }
+    deploy:
+      resources:
+        limits: { memory: 128m }
+
+  backup-pre:
+    build: { context: ., dockerfile: deploy/backup.Dockerfile }
+    image: ${ABTEILO_BACKUP_IMAGE:-abteilo-backup:local}
+    command: ["pre-migration"]
+    restart: "no"
+    environment: &backup-env
+      PGHOST: db
+      PGUSER: abteilo_owner
+      PGPASSWORD: ${ABTEILO_OWNER_PASSWORD}
+      ABTEILO_BACKUP_DB: abteilo
+      ABTEILO_BACKUP_DIR: /backups
+      ABTEILO_BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
+    secrets: [backup_passphrase]
+    volumes: [backups:/backups]
+    depends_on:
+      db: { condition: service_healthy }
+
+  migrate:
+    depends_on:
+      backup-pre: { condition: service_completed_successfully }
+
+  backup:
+    image: ${ABTEILO_BACKUP_IMAGE:-abteilo-backup:local}
+    pull_policy: never
+    command: ["watch"]
+    restart: unless-stopped
+    environment: *backup-env
+    secrets: [backup_passphrase]
+    volumes: [backups:/backups]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    deploy:
+      resources:
+        limits: { memory: 256m }
+
+  api:
+    environment:
+      ABTEILO_PUBLIC_URL: https://${ABTEILO_DOMAIN}
+      FORWARDED_ALLOW_IPS: 172.30.0.10
+      ABTEILO_METRICS_TOKEN: ${ABTEILO_METRICS_TOKEN:-}
+      ABTEILO_OIDC_ISSUER: ${ABTEILO_OIDC_ISSUER:-}
+      ABTEILO_OIDC_CLIENT_ID: ${ABTEILO_OIDC_CLIENT_ID:-}
+      ABTEILO_OIDC_CLIENT_SECRET: ${ABTEILO_OIDC_CLIENT_SECRET:-}
+
+networks:
+  default:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]
+
+secrets:
+  backup_passphrase:
+    file: ./deploy/secrets/backup_passphrase
+
+volumes:
+  backups:
+  caddy-data:
+  caddy-config:

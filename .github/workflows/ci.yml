@@ -150,6 +150,16 @@ jobs:
           headers="$(curl -fsS -D - -o /dev/null http://127.0.0.1:8000/)"
           grep -qi '^content-security-policy:' <<<"$headers"
           grep -qi '^x-frame-options: DENY' <<<"$headers"
+      - name: Production setup (backup script, backup image, compose files)
+        env:
+          ABTEILO_DOMAIN: ci.example.com
+          ABTEILO_OWNER_PASSWORD: ci-owner-password
+          ABTEILO_APP_PASSWORD: ci-app-password
+        run: |
+          bash -n scripts/backup.sh
+          docker build -f deploy/backup.Dockerfile -t abteilo-backup:ci .
+          mkdir -p deploy/secrets && echo ci-only > deploy/secrets/backup_passphrase
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
       - name: API logs
         if: always()
         run: docker logs api || true

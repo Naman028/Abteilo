@@ -14,6 +14,7 @@ import threading
 import time
 
 from abteilo.graph_extraction import extract_all
+from abteilo.health import heartbeat
 from abteilo.graph_projection import project_all
 from abteilo.indexer import index_all
 from abteilo.retention import purge_all
@@ -24,12 +25,18 @@ log = logging.getLogger("abteilo.worker")
 
 
 def main() -> None:
+    """Entry point of the background worker: runs indexing, graph projection, extraction and retention on a
+    schedule."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     next_retention = 0.0
     while not stop.is_set():
+        try:
+            heartbeat("worker")   # the owner console and /metrics say when this loop has stopped
+        except Exception:
+            log.exception('{"event":"heartbeat_failed"}')
         try:
             run = index_all()
             if run.indexed or run.failed or run.retried:

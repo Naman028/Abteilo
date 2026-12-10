@@ -78,6 +78,24 @@ try {
     $started += $keepAlive
     Ok "running (WSL kept awake)"
 
+    # --- backup, before migrations can change the schema ------------------------------------------
+    # Daily: at most one encrypted backup a day, the newest 14 kept, the newest restore-verified weekly. When a
+    # migration is waiting, always a fresh one first. Backups live on Windows, outside the WSL disk image, so
+    # losing WSL does not lose them; the passphrase stays in WSL (plus your password manager), never next to
+    # the backups. A failure warns but does not stop development.
+    function ConvertTo-WslPath($path) { "/mnt/" + $path.Substring(0, 1).ToLower() + ($path.Substring(2) -replace '\\', '/') }
+    $backupDir = Join-Path $env:USERPROFILE "AbteiloBackups"
+    New-Item -ItemType Directory -Force $backupDir | Out-Null
+    Push-Location $Backend
+    try { $current = (& $Python -m alembic current 2>$null) -join " " } finally { Pop-Location }
+    $mode = if ($current -match "\(head\)") { "daily" } else { "pre-migration" }
+    Step $(if ($mode -eq "pre-migration") { "Backup before the waiting migration" } else { "Daily backup" })
+    $backupEnv = @("env", "ABTEILO_BACKUP_PASSPHRASE_FILE=/var/lib/postgresql/.abteilo-backup-pass",
+                   "ABTEILO_BACKUP_DIR=$(ConvertTo-WslPath $backupDir)", "bash", "$(ConvertTo-WslPath $Root)/scripts/backup.sh")
+    & wsl.exe -d $WslDistro -u postgres -- @backupEnv $mode
+    if ($LASTEXITCODE -ne 0) { Write-Host "    Backup failed (see above); continuing without one." -ForegroundColor Yellow }
+    else { Ok "done ($backupDir)" }
+
     # --- Ollama -----------------------------------------------------------------------------------
     Step "Checking Ollama"
     if (-not (Wait-Http "http://127.0.0.1:11434/api/tags" 1)) {
@@ -93,6 +111,42 @@ try {
         }
     }
     Ok "serving"
+
+    # --- vLLM (optional): started only when .env sets ABTEILO_VLLM_URL, stopped again on exit -------
+    # It keeps its model in GPU memory the whole time it runs, so it lives exactly as long as this stack.
+    $vllmLine = Select-String -Path (Join-Path $Root ".env") -Pattern '^ABTEILO_VLLM_URL=(\S+)' | Select-Object -First 1
+    if ($vllmLine) {
+        $vllmUrl = $vllmLine.Matches[0].Groups[1].Value.TrimEnd('/')
+        $modelLine = Select-String -Path (Join-Path $Root ".env") -Pattern '^ABTEILO_VLLM_MODEL=(\S+)' | Select-Object -First 1
+        $vllmModel = if ($modelLine) { $modelLine.Matches[0].Groups[1].Value } else { "Qwen/Qwen2.5-3B-Instruct-AWQ" }
+        # Served under its own short name (e.g. qwen2.5-7b-instruct-awq): a console profile naming a model this
+        # server is not running then fails clearly (MODEL_NOT_INSTALLED) instead of being answered by another.
+        $servedName = ($vllmModel -split '/')[-1].ToLower()
+        Step "Starting vLLM ($servedName); the first start downloads the model"
+        if (Wait-Http "$vllmUrl/models" 1) { Ok "already running" }
+        else {
+            & wsl.exe -d $WslDistro -- bash -lc "test -x ~/vllm-env/bin/vllm"
+            if ($LASTEXITCODE -ne 0) { Fail "vLLM is not installed in WSL. Run in WSL: python3 -m venv ~/vllm-env; ~/vllm-env/bin/pip install vllm==0.34.0" }
+            # Ollama keeps models in GPU memory for 5 minutes after use: free it so vLLM can claim its share.
+            # Ollama reloads them when needed, into what is left (or on the CPU).
+            foreach ($m in (Invoke-RestMethod "http://127.0.0.1:11434/api/ps").models) { & ollama stop $m.name 2>$null | Out-Null }
+            # Memory tuning per model (an 8 GB laptop GPU fits 7B only with a fixed, smaller conversation cache).
+            $argsLine = Select-String -Path (Join-Path $Root ".env") -Pattern '^ABTEILO_VLLM_ARGS=(.+)$' | Select-Object -First 1
+            $tuning = if ($argsLine) { $argsLine.Matches[0].Groups[1].Value } else { "--gpu-memory-utilization 0.85 --max-model-len 8192 --enforce-eager" }
+            $serve = "~/vllm-env/bin/vllm serve $vllmModel --served-model-name $servedName --port $(([uri]$vllmUrl).Port) $tuning"
+            $vllm = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList "-d", $WslDistro, "--", "bash", "-lc", "`"$serve`""
+            $started += $vllm
+            $vllmStarted = $true
+            $deadline = (Get-Date).AddMinutes(10)
+            while (-not (Wait-Http "$vllmUrl/models" 2) -and -not $vllm.HasExited -and (Get-Date) -lt $deadline) { }
+            if (Wait-Http "$vllmUrl/models" 1) { Ok "serving model '$servedName'" }
+            else {
+                # Never blocks the app: Ollama keeps answering through the model fallback chain.
+                Write-Host "    vLLM did not start (GPU memory, or the model is still downloading). Abteilo starts without it;" -ForegroundColor Yellow
+                Write-Host "    answers fall back to the local Ollama model." -ForegroundColor Yellow
+            }
+        }
+    }
 
     # --- database migrations (and optional demo seed) ---------------------------------------------
     Push-Location $Backend
@@ -110,6 +164,16 @@ try {
             if ($LASTEXITCODE -ne 0) { Fail "Password reset failed." }
         }
     } finally { Pop-Location }
+
+    # --- background worker: search indexing, knowledge graph, chat retention (stopped on exit) ------------
+    $worker = Start-Process $Python -WorkingDirectory $Backend -NoNewWindow -PassThru -ArgumentList "-m", "abteilo.worker"
+    $started += $worker
+    Step "Background worker started (indexing, knowledge graph, retention)"
+
+    # --- backup runner: acts on the owner console's backup settings and "Back up now" while the stack runs --
+    $runner = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList (@("-d", $WslDistro, "-u", "postgres", "--") + $backupEnv + "watch")
+    $started += $runner
+    Step "Backup runner started (every 30 s: Back up now requests and the daily schedule)"
 
     # --- API and web app (both log into this terminal, e.g. the VS Code terminal) ------------------
     Step "Starting the API on http://127.0.0.1:8000"
@@ -146,5 +210,8 @@ try {
 finally {
     Step "Stopping"
     foreach ($p in $started) { Stop-Tree $p }
-    Ok "API and web app stopped. PostgreSQL and Ollama are left running."
+    # Stopping the wsl.exe client does not stop the Linux process; end it so the GPU memory is freed.
+    if ($vllmStarted) { & wsl.exe -d $WslDistro -- pkill -f "vllm serve" }
+    & wsl.exe -d $WslDistro -u root -- pkill -f "backup.sh watch"
+    Ok "API, web app and vLLM stopped. PostgreSQL and Ollama are left running (Ollama unloads idle models itself)."
 }

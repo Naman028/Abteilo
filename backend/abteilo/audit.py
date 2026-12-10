@@ -15,6 +15,7 @@ def record(
     resource_id: object | None = None,
     details: dict | None = None,
 ) -> None:
+    """Append an audit event (actor, action, resource, safe metadata). Never stores secrets or content."""
     conn.execute(
         text(
             "INSERT INTO core.audit_events (company_id, actor_user_id, action, resource_type, resource_id, details)"

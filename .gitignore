@@ -23,6 +23,7 @@ frontend/dist/
 # Database dumps and backups never enter Git
 *.dump
 *.sql.gz
+*.dump.gpg
 backups/
 
 # OS / editor
@@ -46,3 +47,7 @@ backend/eval/results/
 backend/eval/sealed/*.md
 CLAUDE.md
 .claude/
+
+# Production secrets never enter Git
+.env.production
+deploy/secrets/
