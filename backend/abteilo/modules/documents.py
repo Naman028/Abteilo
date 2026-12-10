@@ -19,20 +19,24 @@ search degrades to keyword-only and says so; it never widens access.
 
 import hashlib
 import re
+import unicodedata
 from datetime import datetime
+from urllib.parse import quote
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import Connection, text
+from starlette.concurrency import run_in_threadpool
 
 from abteilo import audit
 from abteilo.ai.embeddings import EmbeddingError, get_embedder, to_pgvector
 from abteilo.authz import Principal
 from abteilo.config import get_settings
 from abteilo.deps import current_principal, load_department, tx
-from abteilo.errors import AppError, NotFound
+from abteilo.errors import AppError, Conflict, Invalid, NotFound
+from abteilo.extract import MAX_ORIGINAL_BYTES, MEDIA_TYPES, extract_text, kind_of
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
@@ -45,11 +49,20 @@ SearchMode = Literal["hybrid", "keyword", "vector"]
 
 
 class DocumentTooLarge(AppError):
-    status_code, code, message = 413, "DOCUMENT_TOO_LARGE", "Documents are limited to 1 MiB."
+    status_code, code, message = (413, "DOCUMENT_TOO_LARGE",
+                                  "Text files are limited to 1 MiB, PDF and Word files to 10 MiB (and 1 MiB of text).")
 
 
 class DocumentInvalidEncoding(AppError):
-    status_code, code, message = 422, "DOCUMENT_INVALID_ENCODING", "Documents must be UTF-8 text or Markdown."
+    status_code, code, message = (422, "DOCUMENT_INVALID_ENCODING",
+                                  "Documents must be UTF-8 text, Markdown, PDF or Word (.docx).")
+
+
+class Original(BaseModel):
+    """An uploaded PDF or Word file, kept as it was next to the text extracted from it."""
+    file_name: str
+    media_type: str
+    raw: bytes
 
 
 class DocumentView(BaseModel):
@@ -61,6 +74,7 @@ class DocumentView(BaseModel):
     current_version: int
     updated_at: datetime
     index_status: Literal["pending", "indexed", "failed"]
+    original_file_name: str | None = None     # set when the current version came from a PDF or Word file
 
 
 class DocumentContent(DocumentView):
@@ -104,13 +118,15 @@ def _visibility(p: Principal, alias: str = "d") -> tuple[str, dict]:
 
 
 _DOC_COLUMNS = ("d.id, d.department_id, dep.name AS department_name, d.title, d.classification, d.current_version,"
-                " d.updated_at, cv.index_status")
+                " d.updated_at, cv.index_status, f.file_name AS original_file_name")
 _DOC_FROM = (" FROM core.documents d JOIN core.departments dep ON dep.company_id = d.company_id AND dep.id = d.department_id"
-             " JOIN core.document_versions cv ON cv.document_id = d.id AND cv.version = d.current_version")
+             " JOIN core.document_versions cv ON cv.document_id = d.id AND cv.version = d.current_version"
+             " LEFT JOIN core.document_files f ON f.version_id = cv.id")
 _DOC_SELECT = f"SELECT {_DOC_COLUMNS}{_DOC_FROM}"
 
 
 def chunk(content: str) -> list[str]:
+    """Split text into paragraph-aligned chunks of at most ``MAX_CHUNK_CHARS`` characters for search."""
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", content) if p.strip()]
     chunks: list[str] = []
     current = ""
@@ -140,8 +156,9 @@ def _check_content(content: str) -> bytes:
     return raw
 
 
-def _insert_version(conn: Connection, p: Principal, doc_id: UUID, version: int, content: str) -> None:
-    """Immutable version + chunks; the indexer embeds it later (index_status = pending)."""
+def _insert_version(conn: Connection, p: Principal, doc_id: UUID, version: int, content: str,
+                    original: Original | None = None) -> None:
+    """Immutable version + chunks (+ the original PDF or Word file); the indexer embeds it later."""
     raw = _check_content(content)
     version_id = uuid4()
     conn.execute(
@@ -156,11 +173,20 @@ def _insert_version(conn: Connection, p: Principal, doc_id: UUID, version: int, 
                  " VALUES (:id, core.current_company_id(), :doc, :v, :i, :c)"),
             {"id": uuid4(), "doc": doc_id, "v": version_id, "i": i, "c": piece},
         )
+    if original is not None:
+        conn.execute(
+            text("INSERT INTO core.document_files (version_id, company_id, file_name, media_type, size_bytes, sha256, data)"
+                 " VALUES (:v, core.current_company_id(), :n, :m, :s, :h, :d)"),
+            {"v": version_id, "n": original.file_name, "m": original.media_type, "s": len(original.raw),
+             "h": hashlib.sha256(original.raw).hexdigest(), "d": original.raw},
+        )
 
 
 def store_document(
-    conn: Connection, p: Principal, department_id: UUID, title: str, classification: str, content: str
+    conn: Connection, p: Principal, department_id: UUID, title: str, classification: str, content: str,
+    original: Original | None = None,
 ) -> UUID:
+    """Create a document and its first version in a department (``documents.write``)."""
     p.require("documents.write", department_id)
     raw = _check_content(content)
     doc_id = uuid4()
@@ -169,18 +195,24 @@ def store_document(
              " VALUES (:id, core.current_company_id(), :d, :t, :c, :u)"),
         {"id": doc_id, "d": department_id, "t": title, "c": classification, "u": p.user_id},
     )
-    _insert_version(conn, p, doc_id, 1, content)
+    _insert_version(conn, p, doc_id, 1, content, original)
     audit.record(conn, p.company_id, p.user_id, "documents.uploaded", "document", doc_id,
                  {"classification": classification, "size_bytes": len(raw)})
     return doc_id
 
 
-def add_version(conn: Connection, p: Principal, document_id: UUID, content: str) -> None:
+def add_version(conn: Connection, p: Principal, document_id: UUID, content: str, original: Original | None = None) -> None:
+    """Store ``content`` as the next version of a document the caller can read and write.
+
+    The document row is locked, so two uploads at once get consecutive version numbers. 409 when the
+    content is byte-for-byte the current version (a new version would change nothing)."""
     doc = open_document(conn, p, document_id)
     p.require("documents.write", doc.department_id)
     row = conn.execute(text("SELECT current_version FROM core.documents WHERE id = :id FOR UPDATE"),
                        {"id": document_id}).one()
-    _insert_version(conn, p, document_id, row.current_version + 1, content)
+    if hashlib.sha256(_check_content(content)).hexdigest() == doc.content_sha256:
+        raise Conflict("This file is identical to the current version.")
+    _insert_version(conn, p, document_id, row.current_version + 1, content, original)
     conn.execute(text("UPDATE core.documents SET current_version = current_version + 1, updated_at = now() WHERE id = :id"),
                  {"id": document_id})
     audit.record(conn, p.company_id, p.user_id, "documents.version_added", "document", document_id,
@@ -308,12 +340,14 @@ def hybrid_search(conn: Connection, p: Principal, query: str, department_id: UUI
 
 def search_documents(conn: Connection, p: Principal, query: str, department_id: UUID | None = None,
                      limit: int = 6) -> list[SearchHit]:
+    """Hybrid search returning only the hits (see ``hybrid_search``)."""
     return hybrid_search(conn, p, query, department_id, limit).hits
 
 
 # --- routes ------------------------------------------------------------------------------
 @router.get("/departments/{department_id}/documents", response_model=list[DocumentView])
 def api_list_documents(department_id: UUID, p: Principal = Depends(current_principal)):
+    """Documents of a department the person may read, most recently changed first."""
     with tx(p) as conn:
         load_department(conn, department_id, "documents")
         clause, params = _visibility(p)
@@ -324,8 +358,24 @@ def api_list_documents(department_id: UUID, p: Principal = Depends(current_princ
         return [DocumentView(**r) for r in rows]
 
 
-async def _read_upload(file: UploadFile) -> str:
-    raw = await file.read(MAX_DOCUMENT_BYTES + 1)
+def _safe_file_name(name: str | None, kind: str) -> str:
+    """The uploaded file's own name, without folders or control characters, for showing and downloading."""
+    base = re.split(r"[\\/]", name or "")[-1]
+    base = "".join(ch for ch in base if unicodedata.category(ch)[0] != "C").strip()[:200]
+    return base or f"document.{kind}"
+
+
+async def _read_upload(file: UploadFile) -> tuple[str, Original | None]:
+    """Text (from a text file, or extracted from a PDF or Word file) and, for PDF and Word, the original."""
+    raw = await file.read(MAX_ORIGINAL_BYTES + 1)
+    if len(raw) > MAX_ORIGINAL_BYTES:
+        raise DocumentTooLarge()
+    kind = kind_of(raw)
+    if kind != "text":
+        content = await run_in_threadpool(extract_text, raw, kind)   # an isolated process with a time limit
+        if len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+            raise DocumentTooLarge()
+        return content, Original(file_name=_safe_file_name(file.filename, kind), media_type=MEDIA_TYPES[kind], raw=raw)
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise DocumentTooLarge()
     try:
@@ -334,7 +384,7 @@ async def _read_upload(file: UploadFile) -> str:
         raise DocumentInvalidEncoding() from exc
     if "\x00" in content:
         raise DocumentInvalidEncoding()
-    return content
+    return content, None
 
 
 @router.post("/departments/{department_id}/documents", response_model=DocumentView, status_code=201)
@@ -345,30 +395,56 @@ async def api_upload_document(
     file: UploadFile = File(...),
     p: Principal = Depends(current_principal),
 ):
-    content = await _read_upload(file)
+    """Upload a document with a classification: UTF-8 text or Markdown (max 1 MiB), or PDF or Word .docx (max 10 MiB;
+    its text is extracted for search and answers, and the original is kept for download)."""
+    content, original = await _read_upload(file)
+    title = title.strip()
+    if len(title) < 2:
+        raise Invalid("The title needs at least two visible characters.")
     with tx(p) as conn:
         load_department(conn, department_id, "documents")
-        doc_id = store_document(conn, p, department_id, title.strip(), classification, content)
+        doc_id = store_document(conn, p, department_id, title, classification, content, original)
         return open_document(conn, p, doc_id)
 
 
 @router.post("/documents/{document_id}/versions", response_model=DocumentView, status_code=201)
 async def api_add_version(document_id: UUID, file: UploadFile = File(...), p: Principal = Depends(current_principal)):
-    """Upload a new version. The previous version stays stored but is no longer searched."""
-    content = await _read_upload(file)
+    """Upload a new version (text, Markdown, PDF or Word). The previous version stays stored but is no longer searched."""
+    content, original = await _read_upload(file)
     with tx(p) as conn:
-        add_version(conn, p, document_id, content)
+        add_version(conn, p, document_id, content, original)
         return open_document(conn, p, document_id)
 
 
 @router.get("/documents/{document_id}", response_model=DocumentContent)
 def api_open_document(document_id: UUID, p: Principal = Depends(current_principal)):
+    """Open the current version of a document. Permission is re-checked on every open."""
     with tx(p) as conn:
         return open_document(conn, p, document_id)
 
 
+@router.get("/documents/{document_id}/original")
+def api_download_original(document_id: UUID, p: Principal = Depends(current_principal)):
+    """Download the original PDF or Word file of the current version. Permission is re-checked like any open; 404
+    when the version came from a text upload. Each download is audited."""
+    with tx(p) as conn:
+        doc = open_document(conn, p, document_id)
+        row = conn.execute(text(
+            "SELECT f.file_name, f.media_type, f.data FROM core.document_files f JOIN core.document_versions v"
+            " ON v.id = f.version_id WHERE v.document_id = :d AND v.version = :v"),
+            {"d": document_id, "v": doc.current_version}).first()
+        if row is None:
+            raise NotFound()
+        audit.record(conn, p.company_id, p.user_id, "documents.original_downloaded", "document", document_id,
+                     {"version": doc.current_version})
+    ascii_name = row.file_name.encode("ascii", "replace").decode().replace('"', "'").replace("?", "_")
+    return Response(bytes(row.data), media_type=row.media_type, headers={
+        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(row.file_name)}"})
+
+
 @router.post("/documents/{document_id}/archive", response_model=DocumentView)
 def api_archive_document(document_id: UUID, p: Principal = Depends(current_principal)):
+    """Archive a document. It stays stored but is no longer listed or searched. Requires ``documents.write``."""
     with tx(p) as conn:
         doc = open_document(conn, p, document_id)
         p.require("documents.write", doc.department_id)
@@ -382,6 +458,8 @@ def api_archive_document(document_id: UUID, p: Principal = Depends(current_princ
 def api_search(q: Annotated[str, StringConstraints(min_length=2, max_length=300)], department_id: UUID | None = None,
                mode: SearchMode = Query("hybrid"), p: Principal = Depends(current_principal)):
     # Embed the query before opening a transaction, so no pooled connection waits on the model.
+    """Search documents (hybrid, keyword or vector). Only documents the person may read are candidates; when the
+    query cannot be embedded, search falls back to keywords and says so."""
     embedder = get_embedder() if mode != "keyword" else None
     vector, error = None, None
     if embedder is not None:

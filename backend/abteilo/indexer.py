@@ -35,6 +35,7 @@ class IndexRun:
 
 
 def index_company(company_id: UUID, embedder: Embedder, limit: int = VERSIONS_PER_RUN) -> IndexRun:
+    """Embed up to ``limit`` pending document versions of one company; failures are retried later."""
     with transaction(company_id) as conn:
         versions = conn.execute(text(
             "SELECT id FROM core.document_versions WHERE index_status = 'pending' ORDER BY created_at LIMIT :n"
@@ -85,6 +86,7 @@ def _record_failure(company_id: UUID, version_id: UUID, code: str) -> str | None
 
 
 def index_all(embedder: Embedder | None = None) -> IndexRun:
+    """Index pending versions for every company; does nothing when embeddings are disabled."""
     embedder = embedder or get_embedder()
     if embedder is None:
         return IndexRun()
@@ -105,6 +107,7 @@ def retry_failed(conn) -> int:
 
 
 def main() -> None:
+    """Entry point for the scheduled indexing job; logs one JSON line with the counts."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     run = index_all()
     log.info('{"event":"index_run","indexed":%d,"failed":%d,"retried":%d}', run.indexed, run.failed, run.retried)

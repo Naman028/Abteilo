@@ -57,6 +57,12 @@ export default function Documents({ ws }: { ws: Workspace }) {
               {canWrite && <button className="small danger" disabled={busy} onClick={() => archive(open.id)}>Archive</button>}
             </div>
             <div className="sub mono" style={{ marginBottom: 8 }}>v{open.current_version} · sha256 {open.content_sha256.slice(0, 12)}… · <IndexBadge status={open.index_status} /></div>
+            {open.original_file_name && (
+              <p className="sub" style={{ marginBottom: 8 }}>
+                Text extracted from <strong>{open.original_file_name}</strong> ·{" "}
+                <a href={`/api/documents/${open.id}/original`} download>Download original</a>
+              </p>
+            )}
             <div className="doc-view">{open.content}</div>
             {canWrite && <NewVersion documentId={open.id} onUploaded={async () => { docs.reload(); await view(open.id); }} />}
           </>
@@ -144,7 +150,7 @@ function NewVersion({ documentId, onUploaded }: { documentId: string; onUploaded
   };
   return (
     <form className="row" onSubmit={submit} style={{ marginTop: 10 }}>
-      <input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={(e) => setFile(e.target.files?.[0] ?? null)} required
+      <input type="file" accept=".txt,.md,.pdf,.docx,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(e) => setFile(e.target.files?.[0] ?? null)} required
              style={{ flex: 1 }} />
       <button disabled={busy}>Upload new version</button>
       {error && <div className="error">{error}</div>}
@@ -173,7 +179,8 @@ function Upload({ departmentId, onUploaded }: { departmentId: string; onUploaded
   };
   return (
     <form className="form" onSubmit={submit} style={{ marginTop: 14 }}>
-      <h3>Upload text or Markdown (UTF-8, max 1 MiB)</h3>
+      <h3>Upload text, Markdown, PDF or Word (.docx)</h3>
+      <p className="sub">Text up to 1 MiB; PDF and Word up to 10 MiB. Their text is used for search and answers, and the original stays downloadable.</p>
       <label>Title<input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={2} /></label>
       <label>Visibility
         <select value={classification} onChange={(e) => setClassification(e.target.value)}>
@@ -182,7 +189,7 @@ function Upload({ departmentId, onUploaded }: { departmentId: string; onUploaded
           <option value="confidential">Confidential – department leads</option>
         </select>
       </label>
-      <input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={(e) => setFile(e.target.files?.[0] ?? null)} required />
+      <input type="file" accept=".txt,.md,.pdf,.docx,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(e) => setFile(e.target.files?.[0] ?? null)} required />
       <button className="primary" disabled={busy}>Upload</button>
       {error && <div className="error">{error}</div>}
     </form>
