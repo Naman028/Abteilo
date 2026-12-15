@@ -15,7 +15,8 @@ import Privacy from "./pages/Privacy";
 import OwnerConsole, { ADMIN_PAGES } from "./pages/owner/OwnerConsole";
 import WorkHub from "./pages/WorkHub";
 import { DepartmentsPage, NotificationsPage, ReportsPage } from "./pages/Hub";
-import { IntegrationsPage, MemoryPage, MessagesPage, StudioPage } from "./pages/Planned";
+import { IntegrationsPage, MemoryPage, StudioPage } from "./pages/Planned";
+import Messages from "./pages/Messages";
 import WorkflowsPage from "./pages/Workflows";
 
 /** Old /work/<kind>:<id> links (bookmarks, history) now live under Approvals. */
@@ -112,7 +113,7 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/workflows" element={<WorkflowsPage />} />
-              <Route path="/messages" element={<MessagesPage />} />
+              <Route path="/messages" element={<Messages />} />
               <Route path="/memory" element={<MemoryPage />} />
               <Route path="/studio" element={<StudioPage />} />
               <Route path="/privacy" element={<Privacy />} />
@@ -152,7 +153,7 @@ function Sidebar({ me, isOwner }: { me: Me; isOwner: boolean }) {
         <NavLink to="/memory">{Icon.memory}<span className="spacer">Memory</span><span className="soon">Soon</span></NavLink>
         <div className="nav-label">Together</div>
         <NavLink to="/workflows">{Icon.flow}Workflows</NavLink>
-        <NavLink to="/messages">{Icon.chat}<span className="spacer">Messages</span><span className="soon">Soon</span></NavLink>
+        <NavLink to="/messages">{Icon.chat}<span className="spacer">Messages</span></NavLink>
         <NavLink to="/reports">{Icon.report}Reports</NavLink>
         <NavLink to="/departments" end>{Icon.building}Departments</NavLink>
         <NavLink to="/studio">{Icon.edit}<span className="spacer">Document studio</span><span className="soon">Soon</span></NavLink>
@@ -234,7 +235,7 @@ function CommandPalette({ me, isOwner, onClose }: { me: Me; isOwner: boolean; on
       { id: "today", label: "Today", hint: "Page", run: () => go("/") },
       ...([["/work", "Work Hub"], ["/requests", "My requests"], ["/approvals", "Approvals"], ["/assistant", "Assistant"],
            ["/knowledge", "Knowledge"], ["/workflows", "Workflows"], ["/reports", "Reports"], ["/departments", "Departments"],
-           ["/notifications", "Notifications"], ["/messages", "Messages (planned)"], ["/memory", "Memory (planned)"],
+           ["/notifications", "Notifications"], ["/messages", "Messages"], ["/memory", "Memory (planned)"],
            ["/studio", "Document studio (planned)"], ["/privacy", "Account & privacy"]] as const)
         .map(([to, label]) => ({ id: to, label, hint: "Page", run: () => go(to) })),
       ...(isOwner ? ADMIN_PAGES.map((p) => ({ id: `owner-${p.key}`, label: p.title, hint: "Administration", run: () => go(`/owner/${p.key}`) })) : []),

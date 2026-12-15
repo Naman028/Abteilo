@@ -183,9 +183,44 @@ def seed(password: str, *, more: bool = False) -> UUID:
                    "it_security": users["tim.schulz"]}
         for dept, title, classification, content in DOCUMENTS:
             store_document(conn, _principal(conn, cid, authors[dept]), depts[dept], title, classification, content)
+        _seed_messages(conn, cid, created.owner_user_id, users, depts, projects)
         if more:
             _add_more(conn, cid, created.owner_user_id, password)
     return cid
+
+
+def _seed_messages(conn: Connection, cid: UUID, owner: UUID, users: dict, depts: dict, projects: dict) -> None:
+    """A few conversations, so Messages is not empty in the demo: a direct chat, a group chat and two channels."""
+    jonas, lena, sara = users["jonas.becker"], users["lena.weber"], users["sara.koch"]
+    chats = {
+        "dm": (uuid4(), "dm", None, None, None, ":".join(sorted((str(owner), str(jonas)))), [owner, jonas]),
+        "q4": (uuid4(), "group", "Q4 budget", None, None, None, [owner, sara, lena]),
+        "eng": (uuid4(), "channel", None, depts["engineering"], None, None, []),
+        "a17": (uuid4(), "channel", None, depts["engineering"], projects["A17"], None, []),
+    }
+    for chat_id, kind, name, dept, project, dm_key, members in chats.values():
+        conn.execute(text("INSERT INTO core.chats (id, company_id, kind, name, department_id, project_id, dm_key, created_by)"
+                          " VALUES (:i, :c, :k, :n, :d, :p, :key, :u)"),
+                     {"i": chat_id, "c": cid, "k": kind, "n": name, "d": dept, "p": project, "key": dm_key, "u": owner})
+        for member in members:
+            conn.execute(text("INSERT INTO core.chat_members (company_id, chat_id, user_id) VALUES (:c, :i, :u)"),
+                         {"c": cid, "i": chat_id, "u": member})
+    for chat, author, hours, body in (
+        ("dm", jonas, 5.0, "Morning, the thermal test rig request is in Approvals."),
+        ("dm", owner, 4.8, "Thanks, I will look at it after lunch."),
+        ("dm", jonas, 1.2, "Great. The quote is valid until Friday."),
+        ("q4", lena, 30.0, "Can we close the Q4 numbers on Thursday?"),
+        ("q4", sara, 29.0, "Yes, I will send the final sheet tomorrow."),
+        ("eng", lena, 20.0, "Reminder: the test bench is booked all of Wednesday."),
+        ("a17", jonas, 7.0, "The test rig request is in. A17 still needs the replacement cooling module before the retest."),
+        ("a17", lena, 6.4, "Thanks Jonas. Sara, could you look at the purchase request today?"),
+    ):
+        chat_id = chats[chat][0]
+        conn.execute(text("INSERT INTO core.chat_messages (id, company_id, chat_id, author_id, body, created_at)"
+                          " VALUES (:i, :c, :ch, :a, :b, now() - make_interval(secs => :s))"),
+                     {"i": uuid4(), "c": cid, "ch": chat_id, "a": author, "b": body, "s": hours * 3600})
+        conn.execute(text("UPDATE core.chats SET last_message_at = (SELECT max(created_at) FROM core.chat_messages"
+                          " WHERE chat_id = :i) WHERE id = :i"), {"i": chat_id})
 
 
 def _add_more(conn: Connection, cid: UUID, owner: UUID, password: str) -> bool:

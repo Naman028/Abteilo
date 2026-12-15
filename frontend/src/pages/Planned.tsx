@@ -1,10 +1,10 @@
 // Planned features. Each page says what the feature will do and shows a preview on SAMPLE data that lives
 // only in this browser tab: nothing is saved, sent or read from the server. "How it works today" on the
 // Workflows page is the exception: it documents the rules the server enforces now.
-import { FormEvent, ReactNode, useState } from "react";
+import { ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/icons";
-import { PlannedBanner, StatusBadge, Tabs, initials } from "../components/ui";
+import { PlannedBanner, StatusBadge, Tabs } from "../components/ui";
 
 function Head({ title, sub, children }: { title: string; sub: string; children?: ReactNode }) {
   return (
@@ -71,65 +71,6 @@ export const TEMPLATES: [string, string, string, string][] = [
   ["Document update", "Propose a revision, review the diff, publish a version.", "4 steps", "Draft"],
   ["Weekly briefing", "Compile scoped records into a reviewable briefing.", "3 steps", "Draft"],
 ];
-
-type Post = { name: string; time: string; text: string };
-const CHANNELS: Record<string, { about: string; posts: Post[] }> = {
-  a17: { about: "Project A17 · 4 members", posts: [
-    { name: "Jonas Becker", time: "10:24", text: "The test rig request is in. A17 still needs the replacement cooling module before the retest." },
-    { name: "Lena Weber", time: "11:02", text: "Thanks Jonas. Sara, could you look at the purchase request today?" },
-    { name: "Sara Koch", time: "15:35", text: "Checking the Q4 budget now; I'll record the decision in Approvals." },
-  ] },
-  engineering: { about: "Engineering team", posts: [
-    { name: "Felix Wagner", time: "09:10", text: "Line 3 safety light curtains are blocked until the purchase is approved." },
-    { name: "Hannah Fischer", time: "09:42", text: "Scrap rate widget for B24 is in review." },
-  ] },
-  onboarding: { about: "HR + IT handoffs", posts: [
-    { name: "Sophie Schmidt", time: "08:30", text: "New starter checklist is ready; IT, please prepare the laptop." },
-    { name: "Julia Zimmermann", time: "08:55", text: "Laptop imaged, waiting for the access approval." },
-  ] },
-};
-
-export function MessagesPage() {
-  const [channel, setChannel] = useState("a17");
-  const [extra, setExtra] = useState<Record<string, Post[]>>({});
-  const [text, setText] = useState("");
-  const send = (e: FormEvent) => {
-    e.preventDefault();
-    if (!text.trim()) return;
-    setExtra((x) => ({ ...x, [channel]: [...(x[channel] ?? []), { name: "You", time: "Just now", text: text.trim() }] }));
-    setText("");
-  };
-  const posts = [...CHANNELS[channel].posts, ...(extra[channel] ?? [])];
-  return (
-    <div className="page">
-      <Head title="Messages" sub="Conversations attached to the work they are about." />
-      <PlannedBanner>Channels and threads linked to projects and requests, with mentions and notifications.</PlannedBanner>
-      <div className="messaging panel">
-        <aside className="channels" aria-label="Channels">
-          <div className="history-label">Work channels</div>
-          {Object.keys(CHANNELS).map((c) => (
-            <button key={c} className={`channel${c === channel ? " active" : ""}`} aria-current={c === channel} onClick={() => setChannel(c)}># {c}</button>
-          ))}
-        </aside>
-        <section className="thread-pane">
-          <div className="thread-top"><b># {channel}</b><span className="sub"> {CHANNELS[channel].about}</span></div>
-          <div className="thread-body">
-            {posts.map((p, i) => (
-              <article key={i} className="chat-post">
-                <span className="avatar">{initials(p.name)}</span>
-                <div><div className="row"><b>{p.name}</b><span className="sub small-print">{p.time}</span></div><p>{p.text}</p></div>
-              </article>
-            ))}
-          </div>
-          <form className="thread-composer" onSubmit={send}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Reply in #${channel} (preview, not sent)…`} aria-label="Message" />
-            <button className="primary" type="submit">Send</button>
-          </form>
-        </section>
-      </div>
-    </div>
-  );
-}
 
 const MEMORIES = [
   ["Finance reviews purchases before ordering", "Purchasing Policy", "Company", "Policy-linked"],

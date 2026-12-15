@@ -55,11 +55,12 @@ def _alembic(action: str, target: str | None = None) -> None:
 
 
 def clear_for_old_schema() -> None:
-    """Remove the seeded data that 0026 refuses to drop (mail domains, temporary passwords), so a test
+    """Remove the seeded data that 0026-0027 refuse to drop (messages, vault, mail domains), so a test
     can downgrade below them to check an older migration. TRUNCATE is not subject to RLS."""
     owner = create_engine(OWNER_URL)
     with owner.begin() as conn:
-        conn.execute(text("TRUNCATE core.company_mail_domains"))
+        conn.execute(text("TRUNCATE core.chats, core.vault_items, core.vault_keys, core.company_mail_domains"
+                          " CASCADE"))
         conn.execute(text("UPDATE core.users SET temporary_password_until = NULL"))
     owner.dispose()
 

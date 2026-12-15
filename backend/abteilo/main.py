@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from abteilo import accounts, admin, assistant, assistant_context, graph, health, me, oidc, overview, reports
+from abteilo import accounts, admin, assistant, assistant_context, graph, health, me, messages, oidc, overview, reports
 from abteilo.ai.tools import TOOLS
 from abteilo.config import get_settings
 from abteilo.db import transaction
@@ -25,11 +25,12 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 # Document uploads carry a file of up to extract.MAX_ORIGINAL_BYTES plus the multipart form around it.
 MAX_UPLOAD_BODY_BYTES = MAX_ORIGINAL_BYTES + 64 * 1024
 _UPLOAD_PATH = re.compile(r"^/api/(departments/[^/]+/documents|documents/[^/]+/versions"
-                          r"|assistant/files|assistant/projects/[^/]+/files|knowledge/projects/[^/]+/documents)$")
+                          r"|assistant/files|assistant/projects/[^/]+/files|knowledge/projects/[^/]+/documents"
+                          r"|messages/chats/[^/]+/messages|messages/vault/items)$")
 # Every /api route lives on one of these routers; the security tests enumerate them from here.
 API_ROUTERS = (me.router, engineering.router, finance.router, hr.router, it.router, documents.router,
                assistant.router, assistant_context.router, reports.router, admin.router, overview.router, graph.router,
-               workflows.router, health.router, oidc.router, accounts.router)
+               workflows.router, health.router, oidc.router, accounts.router, messages.router)
 log = logging.getLogger("abteilo.access")
 
 _SECURITY_HEADERS = {
@@ -37,7 +38,9 @@ _SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';"
+    # blob: only for the Messages preview: images and PDFs the page made from a fetched file, with a type it set.
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob:;"
+                               " style-src 'self' 'unsafe-inline';"
                                " frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 
