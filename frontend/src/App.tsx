@@ -119,6 +119,7 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
               <Route path="/memory" element={<MemoryPage />} />
               <Route path="/studio" element={<StudioPage />} />
               <Route path="/privacy" element={<Privacy />} />
+              <Route path="/account" element={<Navigate to="/privacy" replace />} />
               {isOwner && <Route path="/owner" element={<OwnerConsole />} />}
               {isOwner && <Route path="/owner/:section" element={<OwnerConsole />} />}
               {isOwner && <Route path="/integrations" element={<IntegrationsPage />} />}

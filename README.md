@@ -33,6 +33,20 @@ models by default.
   amount upwards. Workflows are versioned; a request keeps the version it was submitted
   under. One person signs at most one stage, and the budget is checked at the final
   approval. Every run and signature is kept, and the owner can see the full run history.
+- **Messages.** Direct chats, group chats, a General channel per department and a channel per
+  Work Hub project, with unread counts, presence and file attachments (up to 10 MB together).
+  A channel is readable by exactly the people who can see its department or project. The
+  **Vault** keeps private files encrypted in the browser (AES-GCM, key derived from a passphrase
+  that never leaves the device); the server stores only ciphertext and only its owner can fetch it.
+- **Workflow editor.** A node canvas for your own automations: triggers, approvals, conditions,
+  messages, Work Hub tasks, code and same-site API reads. Workflows, their versions and run history
+  are saved per person and private to their author. Code nodes, including your own custom nodes,
+  run in a browser worker with no network access. Purchase sign-off rules stay under
+  **Workflows → Purchase sign-off** and are enforced by the server.
+- **Sign-in and first sign-in.** New people get a temporary password; the first sign-in makes
+  them choose their own password (12+ characters, upper and lower case, a number, a symbol, not
+  their name or a common password) and set up two-step sign-in. The same rules apply when anyone
+  changes their password later. The owner registers the company's mail domains.
 - **An assistant in every workspace.** It answers only from data the user is allowed
   to see. Each claim and the summary must cite evidence. Numbers, project codes and
   statuses are checked against that evidence, so a claim like "A17 is complete" fails
@@ -181,12 +195,17 @@ switched at the bottom of the left menu.
    so it is never retrieved, and any invented figures are marked unverified.
 3. Have Jonas submit a purchase request, then approve it as Sara. Try approving
    more than the budget allows.
-4. As the owner, open **Workflows**, add a "Lead sign-off" stage from 2,000 EUR and
+4. As the owner, open **Workflows → How sign-off works today**, add a "Lead sign-off" stage from 2,000 EUR and
    publish it. Submit a 3,000 EUR purchase as Jonas, approve it as Sara, then sign it as
    Lena; the run appears under **Run history**.
-5. As the owner, add a "Quality" department, add a person to it, register a new
+5. As Lena, open **Messages**, post a file in the A17 channel, then sign in as Jonas and see it
+   unread. Create a vault, store a file, and open it again with the passphrase.
+6. As Lena, open **Workflows**, save the Purchase approval template, point "Tell finance" at
+   `#a17` and press **Test workflow**: answer the two approvals and the message appears in the
+   A17 channel. The **New starter access** template creates real Work Hub tasks.
+7. As the owner, add a "Quality" department, add a person to it, register a new
    Ollama model and route the department's heavy work to it.
-6. Set chat retention to 30 days under Settings. Then look at the AI usage tab,
+8. Set chat retention to 30 days under Settings. Then look at the AI usage tab,
    which reports per department and never per person.
 
 ## Documentation
@@ -208,6 +227,9 @@ switched at the bottom of the left menu.
 - Built-in business modules cover Engineering, Finance, HR and IT & Security.
   Further departments get documents and the assistant until their own modules
   are built.
+- Workflow triggers run in the author's open browser tab (a schedule fires once a minute while the
+  editor is open), not on the server. Email steps are written but not sent: no mail server is
+  connected. HTTP steps can only read this site's own `/api/` with the signed-in person's access.
 - The demo uses password sign-in. For a real organisation, connect an OIDC
   identity provider.
 - This is not legal advice. A real deployment needs the company's data

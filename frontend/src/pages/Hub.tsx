@@ -1,4 +1,5 @@
 // Smaller pages built on existing data: departments overview, notifications and the person's reports.
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { day, euro, when } from "../api";
 import { Icon } from "../components/icons";
@@ -95,9 +96,41 @@ const KIND: Record<string, string> = {
   it_access: "Access overview", company_status: "Company status",
 };
 
+/** A report's PDF shown in the page (mockup reports.js), fetched with your session and re-checked by the server. */
+function ReportViewer({ report, onClose }: { report: ReportItem; onClose: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let made: string | null = null;
+    fetch(`/api/reports/${report.id}?format=pdf`, { credentials: "same-origin" }).then(async (r) => {
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error?.message ?? "This report could not be opened.");
+      made = URL.createObjectURL(new Blob([await r.blob()], { type: "application/pdf" }));
+      setUrl(made);
+    }).catch((e: Error) => setError(e.message));
+    return () => { if (made) URL.revokeObjectURL(made); };
+  }, [report.id]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="ndv" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="ndv-box tm-viewer rp-viewer" role="dialog" aria-label={report.title}>
+        <header><span className="ft ft-pdf">PDF</span><span className="rp-t"><b>{report.title}</b><small className="sub">Created {day(report.created_at)}, expires {day(report.expires_at)}</small></span><span className="spacer" />
+          <a className="btn" href={`/api/reports/${report.id}?format=docx`}>Word</a>
+          <a className="btn primary-link" href={`/api/reports/${report.id}?format=pdf`}>Download PDF</a>
+          <button data-ndv-x aria-label="Close" onClick={onClose}>{Icon.close}</button></header>
+        <div className="tm-view-body">{error ? <p className="error" role="alert">{error}</p> : url ? <iframe src={`${url}#view=FitH`} title={`${report.title} (PDF)`} /> : <p className="sub">Loading…</p>}</div>
+      </div>
+    </div>
+  );
+}
+
 export function ReportsPage() {
   const reports = useLoad<ReportItem[]>("/api/reports");
   const { slice, pager } = usePager(reports.data ?? [], 8);
+  const [viewing, setViewing] = useState<ReportItem | null>(null);
   return (
     <div className="page">
       <header className="page-head">
@@ -114,16 +147,17 @@ export function ReportsPage() {
       {slice.length > 0 && (
         <div className="table-wrap panel-table">
           <table>
-            <thead><tr><th>Report</th><th>Type</th><th>Status</th><th>Created</th><th>Expires</th><th>Download</th></tr></thead>
+            <thead><tr><th>Report</th><th>Type</th><th>Status</th><th>Created</th><th>Expires</th><th>Open</th></tr></thead>
             <tbody>
               {slice.map((r) => (
                 <tr key={r.id}>
-                  <td><b>{r.title}</b><span className="secondary">Private to you</span></td>
+                  <td><button className="link rp-name" onClick={() => setViewing(r)}><b>{r.title}</b></button><span className="secondary">Private to you</span></td>
                   <td>{KIND[r.kind] ?? r.kind}</td>
                   <td><StatusBadge status={r.complete ? "complete" : "pending"} label={r.complete ? "Complete" : "Partial"} /></td>
                   <td>{day(r.created_at)}</td>
                   <td>{day(r.expires_at)}</td>
-                  <td className="row"><a href={`/api/reports/${r.id}?format=pdf`}>PDF</a><a href={`/api/reports/${r.id}?format=docx`}>Word</a></td>
+                  <td><span className="rp-acts"><button className="small primary" onClick={() => setViewing(r)}>View</button>
+                    <a className="btn small" href={`/api/reports/${r.id}?format=pdf`}>PDF</a><a className="btn small" href={`/api/reports/${r.id}?format=docx`}>Word</a></span></td>
                 </tr>
               ))}
             </tbody>
@@ -131,6 +165,7 @@ export function ReportsPage() {
         </div>
       )}
       {pager}
+      {viewing && <ReportViewer report={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }
