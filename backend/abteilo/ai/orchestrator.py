@@ -144,6 +144,7 @@ class AssistantResult(BaseModel):
     model_profile: str
     tools_used: list[str]
     report: ReportRef | None = None   # set when this reply delivered a generated report
+    answered_by: AnsweredBy | None = None   # None when no model wrote the answer (or for replies stored before)
     # Live records and documents that disagree about a record the question names (deterministic, typed).
     source_conflicts: list[StatusConflict] = Field(default_factory=list)
     verifier_version: str = Field(default_factory=lambda: VERIFIER_VERSION)
