@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from abteilo import admin, assistant, assistant_context, graph, health, me, oidc, overview, reports
+from abteilo import accounts, admin, assistant, assistant_context, graph, health, me, oidc, overview, reports
 from abteilo.ai.tools import TOOLS
 from abteilo.config import get_settings
 from abteilo.db import transaction
@@ -29,7 +29,7 @@ _UPLOAD_PATH = re.compile(r"^/api/(departments/[^/]+/documents|documents/[^/]+/v
 # Every /api route lives on one of these routers; the security tests enumerate them from here.
 API_ROUTERS = (me.router, engineering.router, finance.router, hr.router, it.router, documents.router,
                assistant.router, assistant_context.router, reports.router, admin.router, overview.router, graph.router,
-               workflows.router, health.router, oidc.router)
+               workflows.router, health.router, oidc.router, accounts.router)
 log = logging.getLogger("abteilo.access")
 
 _SECURITY_HEADERS = {

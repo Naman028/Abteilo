@@ -92,6 +92,78 @@ class MfaFailed(AppError):
     status_code, code, message = 401, "AUTH_MFA_FAILED", "The code is not correct, or this sign-in has expired. Sign in again."
 
 
+class TemporaryPasswordExpired(AppError):
+    status_code, code, message = (401, "AUTH_TEMPORARY_EXPIRED",
+                                  "This temporary password has expired. Ask your administrator for a new one.")
+
+
+class TemporaryPasswordUsed(AppError):
+    status_code, code, message = (401, "AUTH_TEMPORARY_USED",
+                                  "This temporary password was already used. Ask your administrator for a new one.")
+
+
+TEMPORARY_PASSWORD_HOURS = 72
+FIRST_SIGN_IN_MINUTES = 30
+
+# Temporary passwords: every kind of character, no look-alikes (0/O, 1/l/I).
+_TEMP_SETS = ("ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "!#%&*?+=")
+
+
+def new_temporary_password() -> str:
+    """16 random characters with at least one of each kind, for an administrator to hand over in person."""
+    everything = "".join(_TEMP_SETS)
+    while True:
+        chars = [secrets.choice(s) for s in _TEMP_SETS] + [secrets.choice(everything) for _ in range(12)]
+        secrets.SystemRandom().shuffle(chars)
+        # The person's own password may not repeat a character 3 times; the temporary one does not either.
+        if not any(chars[i] == chars[i + 1] == chars[i + 2] for i in range(len(chars) - 2)):
+            return "".join(chars)
+
+
+def set_temporary_password(conn: Connection, user_id: UUID) -> tuple[str, datetime]:
+    """Replace the person's password with a new temporary one; they set their own password and two-step verification
+    again at the next sign-in. The caller signs them out and records the audit entry."""
+    password = new_temporary_password()
+    until = datetime.now(UTC) + timedelta(hours=TEMPORARY_PASSWORD_HOURS)
+    conn.execute(text("UPDATE core.users SET password_hash = :h, temporary_password_until = :t,"
+                      " temporary_password_used_at = NULL, setup_pending = true WHERE id = :u"),
+                 {"h": hash_password(password), "t": until, "u": user_id})
+    return password, until
+
+
+_COMMON = ("password", "passwort", "123456", "qwerty", "letmein", "welcome", "abteilo", "admin", "iloveyou", "monkey",
+           "dragon", "sunshine", "football", "summer", "winter", "company")
+PASSWORD_RULES = (
+    "At least 12 characters",
+    "An uppercase letter (A to Z)",
+    "A lowercase letter (a to z)",
+    "A number (0 to 9)",
+    "A symbol, for example ! ? # % & *",
+    "Not your name or email",
+    "Not a common password or a word like 'password'",
+    "No character repeated 3 times in a row",
+)
+
+
+def password_problem(password: str, email: str, display_name: str) -> str | None:
+    """The first rule a chosen password breaks, in the words the first-sign-in page shows; None when it passes."""
+    lower = password.lower()
+    local = email.split("@")[0].lower()
+    names = [n for n in display_name.lower().split() if len(n) > 2]
+    squashed = "".join(c for c in lower if c.isalnum())
+    checks = (
+        len(password) >= MIN_PASSWORD_LENGTH,
+        any("A" <= c <= "Z" for c in password),
+        any("a" <= c <= "z" for c in password),
+        any(c.isdigit() for c in password),
+        any(not c.isalnum() and not c.isspace() for c in password),
+        local not in lower and not any(n in lower for n in names),
+        not any(c in squashed for c in _COMMON),
+        not any(password[i] == password[i + 1] == password[i + 2] for i in range(len(password) - 2)),
+    )
+    return next((rule for rule, ok in zip(PASSWORD_RULES, checks) if not ok), None)
+
+
 def _new_session(company_id: UUID, user_id: UUID, email_hash: bytes | None = None,
                  client_hash: bytes | None = None) -> NewSession:
     settings = get_settings()
@@ -123,7 +195,8 @@ def login(email: str, password: str, company_slug: str | None = None,
         if _throttled(conn, email_hash, client_hash):
             raise RateLimited()
         user = conn.execute(
-            text("SELECT id, password_hash, status FROM core.users WHERE email = :e"), {"e": email}
+            text("SELECT id, password_hash, status, temporary_password_until, setup_pending FROM core.users"
+                 " WHERE email = :e"), {"e": email}
         ).first()
         valid = _verify(user.password_hash if user else _DUMMY_HASH, password)
         company_id = _active_company(conn, user.id, company_slug) if user and valid and user.status == "active" else None
@@ -134,11 +207,13 @@ def login(email: str, password: str, company_slug: str | None = None,
     if company_id is None:
         raise InvalidCredentials()
 
+    if user.temporary_password_until is not None:
+        return _first_sign_in(company_id, user, email_hash, client_hash)
     with transaction(company_id, user.id) as conn:
         enrolled = conn.execute(text("SELECT 1 FROM core.user_mfa WHERE user_id = :u AND confirmed_at IS NOT NULL"),
                                 {"u": user.id}).first() is not None
         required = conn.execute(text("SELECT require_mfa FROM core.company_settings")).scalar()
-        if enrolled or required:
+        if enrolled or required or user.setup_pending:
             # The password was right: its failures are cleared; the code step has its own attempt limit.
             conn.execute(text("DELETE FROM core.login_failures WHERE email_hash = :e AND client_hash IS NOT DISTINCT FROM :c"),
                          {"e": email_hash, "c": client_hash})
@@ -149,6 +224,58 @@ def login(email: str, password: str, company_slug: str | None = None,
                           "p": "verify" if enrolled else "setup", "m": CHALLENGE_MINUTES})
             return MfaChallenge(token, "verify" if enrolled else "setup")
     return _new_session(company_id, user.id, email_hash, client_hash)
+
+
+def _first_sign_in(company_id: UUID, user, email_hash: bytes, client_hash: bytes | None) -> MfaChallenge:
+    """A correct temporary password: it is used up now (it works once), and the person gets the step where they
+    choose their own password. The update is conditional, so two sign-ins at once cannot both use it."""
+    with transaction(company_id, user.id) as conn:
+        used = conn.execute(text(
+            "UPDATE core.users SET temporary_password_used_at = now() WHERE id = :u AND temporary_password_used_at IS NULL"
+            " AND temporary_password_until > now() RETURNING 1"), {"u": user.id}).first()
+        if used is None:
+            expired = conn.execute(text("SELECT temporary_password_until <= now() FROM core.users WHERE id = :u"),
+                                   {"u": user.id}).scalar()
+        else:
+            conn.execute(text("DELETE FROM core.login_failures WHERE email_hash = :e AND client_hash IS NOT DISTINCT FROM :c"),
+                         {"e": email_hash, "c": client_hash})
+            token = secrets.token_urlsafe(32)
+            conn.execute(text("INSERT INTO core.mfa_challenges (token_hash, user_id, company_id, purpose, expires_at)"
+                              " VALUES (:h, :u, :c, 'first', now() + make_interval(mins => :m))"),
+                         {"h": _token_hash(token), "u": user.id, "c": company_id, "m": FIRST_SIGN_IN_MINUTES})
+            audit.record(conn, company_id, user.id, "auth.temporary_password_used", "user", user.id)
+    if used is None:
+        raise TemporaryPasswordExpired() if expired else TemporaryPasswordUsed()
+    return MfaChallenge(token, "first")
+
+
+def set_first_password(token: str, password: str) -> tuple[str, str, str]:
+    """First sign-in, step 1: the person's own password replaces the temporary one, and two-step setup starts on
+    the same challenge. Returns the authenticator secret, its otpauth link and the email it is for."""
+    with transaction() as conn:
+        ch = _open_challenge(conn, token, "first")
+        user = conn.execute(text("SELECT display_name FROM core.users WHERE id = :u"), {"u": ch.user_id}).one()
+        problem = password_problem(password, ch.email, user.display_name)
+        if problem is None and _verify(conn.execute(text("SELECT password_hash FROM core.users WHERE id = :u"),
+                                                    {"u": ch.user_id}).scalar_one(), password):
+            problem = "Not the temporary password"
+    if problem is not None:
+        raise Invalid(f"Your password does not meet this rule: {problem}.", "AUTH_PASSWORD_RULE")
+    with transaction() as conn:
+        ch = _open_challenge(conn, token, "first")
+        conn.execute(text("UPDATE core.users SET password_hash = :h, temporary_password_until = NULL,"
+                          " temporary_password_used_at = NULL WHERE id = :u"),
+                     {"h": hash_password(password), "u": ch.user_id})
+        conn.execute(text("UPDATE core.mfa_challenges SET purpose = 'setup', attempts = 0,"
+                          " expires_at = now() + make_interval(mins => :m) WHERE token_hash = :h"),
+                     {"h": _token_hash(token), "m": FIRST_SIGN_IN_MINUTES})
+        secret = mfa.new_secret()
+        conn.execute(text("INSERT INTO core.user_mfa (user_id, secret) VALUES (:u, :s)"
+                          " ON CONFLICT (user_id) DO UPDATE SET secret = :s, last_step = 0, confirmed_at = NULL"),
+                     {"u": ch.user_id, "s": secret})
+    with transaction(ch.company_id, ch.user_id) as conn:
+        audit.record(conn, ch.company_id, ch.user_id, "auth.password_set", "user", ch.user_id)
+    return secret, mfa.setup_uri(secret, ch.email), ch.email
 
 
 def _open_challenge(conn: Connection, token: str, purpose: str):
@@ -200,6 +327,7 @@ def confirm_mfa_setup(token: str, code: str) -> tuple[NewSession, list[str]]:
     """The first code from the app confirms the setup; the session and the one-time recovery codes follow."""
     def confirm(conn: Connection, ch) -> list[str]:
         conn.execute(text("UPDATE core.user_mfa SET confirmed_at = now() WHERE user_id = :u"), {"u": ch.user_id})
+        conn.execute(text("UPDATE core.users SET setup_pending = false WHERE id = :u"), {"u": ch.user_id})
         return mfa.new_recovery_codes(conn, ch.user_id)
     company_id, user_id, codes = _finish_challenge(token, "setup", code, confirm)
     with transaction(company_id, user_id) as conn:
@@ -282,6 +410,9 @@ def change_own_password(p: Principal, session_token: str, current_password: str,
         raise Invalid("Your current password is incorrect.", "AUTH_CURRENT_PASSWORD_INCORRECT")
     if new_password == current_password:
         raise Invalid("Choose a password that differs from your current one.")
+    problem = password_problem(new_password, p.email, p.display_name)
+    if problem:
+        raise Invalid(f"Your password does not meet this rule: {problem}.", "AUTH_PASSWORD_RULE")
     with transaction(p.company_id, p.user_id) as conn:
         conn.execute(text("UPDATE core.users SET password_hash = :h WHERE id = :u"),
                      {"h": hash_password(new_password), "u": p.user_id})

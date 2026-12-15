@@ -128,13 +128,14 @@ def test_a_signing_exception_allows_a_second_stage_only_within_its_limits(login)
 
 
 def test_downgrade_stops_instead_of_discarding_revocations(login):
-    from tests.conftest import _alembic
+    from tests.conftest import _alembic, clear_for_old_schema
 
     jonas, sara = login(JONAS), login(SARA)
     eng, fin = department_id(jonas, "Engineering"), department_id(sara, "Finance")
     pr = _request(jonas, eng, "Sensor kit", 100_000).json()
     _decide(sara, fin, pr["id"])
     _revoke(sara, fin, pr["id"])
+    clear_for_old_schema()
     with pytest.raises(RuntimeError, match="revoked or superseding"):
         _alembic("downgrade", "0013")
     assert next(r for r in jonas.get("/api/purchase-requests/mine").json() if r["id"] == pr["id"])["status"] == "revoked"

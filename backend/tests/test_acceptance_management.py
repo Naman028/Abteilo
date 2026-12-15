@@ -83,7 +83,7 @@ def test_one_local_model_by_default_and_admin_overrides_survive_the_migration(lo
     old seeded Engineering heavy override (qwen2.5-coder) but keeps one an administrator set deliberately."""
     from abteilo import company
     from abteilo.templates import MAJOR_DEPARTMENTS
-    from tests.conftest import _alembic
+    from tests.conftest import _alembic, clear_for_old_schema
 
     owner = login("owner@bina.example")
     from abteilo.templates import DEFAULT_ROUTES
@@ -99,6 +99,7 @@ def test_one_local_model_by_default_and_admin_overrides_survive_the_migration(lo
     nord_eng = nord.department_ids["engineering"]     # Nordwerk's admin deliberately sets the coder model
     assert nowner.put("/api/admin/model-routes", json={"department_id": str(nord_eng), "task_class": "heavy",
                                                         "profile_code": "engineering_local"}).status_code == 200
+    clear_for_old_schema()
     _alembic("downgrade", "0006")                    # BINA gets the old seeded override back; Nordwerk keeps its own
     _alembic("upgrade")
     assert not [r for r in owner.get("/api/admin/model-routes").json() if r["department_name"]]   # BINA: seeded one removed

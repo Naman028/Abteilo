@@ -73,8 +73,10 @@ def _me(p: Principal) -> MeView:
 
 class MfaStep(BaseModel):
     """Password accepted; an authenticator code is needed next ('verify'), or two-step sign-in must be set up first
-    because the company requires it ('setup'). The challenge is valid for 5 minutes and 5 attempts."""
-    mfa: Literal["verify", "setup"]
+    because the company requires it or the first sign-in is not finished ('setup'), or a temporary password was used
+    and the person chooses their own now ('first'). The challenge is valid for 5 minutes (30 for 'first') and 5
+    attempts."""
+    mfa: Literal["verify", "setup", "first"]
     challenge: str
 
 
@@ -129,6 +131,23 @@ def api_login_mfa_setup(body: MfaChallengeBody):
     """When the company requires two-step sign-in: the authenticator secret to add to an app."""
     secret, uri = security.start_mfa_setup(body.challenge)
     return MfaSetup(secret=secret, otpauth_uri=uri)
+
+
+class FirstPassword(BaseModel):
+    challenge: Annotated[str, StringConstraints(min_length=10, max_length=128)]
+    new_password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+class FirstPasswordSet(MfaSetup):
+    email: str
+
+
+@router.post("/auth/first/password", response_model=FirstPasswordSet)
+def api_first_password(body: FirstPassword):
+    """First sign-in, step 1: your own password replaces the temporary one. Two-step setup starts on the same
+    challenge: add the returned key to an authenticator app, then confirm with /auth/mfa/setup/confirm."""
+    secret, uri, email = security.set_first_password(body.challenge, body.new_password)
+    return FirstPasswordSet(secret=secret, otpauth_uri=uri, email=email)
 
 
 @router.post("/auth/mfa/setup/confirm", response_model=SignedInWithCodes)

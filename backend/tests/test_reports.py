@@ -12,7 +12,7 @@ from abteilo.ai.providers import PROVIDERS
 from abteilo.reports import Report, Section, Statement, render_docx, render_pdf, requested_format
 from abteilo.report_data import Table
 from abteilo.retention import purge_company
-from tests.conftest import department_id, owner_conn, user_id
+from tests.conftest import clear_for_old_schema, department_id, owner_conn, user_id
 
 scripted = PROVIDERS["scripted"]
 LENA, JONAS, OWNER = "lena.weber@bina.example", "jonas.becker@bina.example", "owner@bina.example"
@@ -210,6 +210,7 @@ def test_migration_0009_reports_table_permissions_and_upgrade_path(login, demo):
     _generate(lena, department_id(lena, "Engineering"), "Create a project progress report", NARRATIVE)
     with owner_conn() as conn:
         projects = conn.execute(text("SELECT count(*) FROM core.projects")).scalar()
+    clear_for_old_schema()
     try:
         failed = False
         try:

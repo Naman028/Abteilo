@@ -6,6 +6,7 @@ Every demo account uses ABTEILO_DEMO_PASSWORD (min. 12 characters), which you
 choose; nothing is hard-coded. Running twice is refused, never duplicated.
 """
 
+import secrets
 import sys
 from datetime import date
 from uuid import UUID, uuid4
@@ -130,6 +131,11 @@ def seed(password: str, *, more: bool = False) -> UUID:
                              ("it_security", 3_000_000)):
             conn.execute(text("INSERT INTO core.budgets (id, company_id, department_id, period, amount_cents)"
                               " VALUES (:id, :c, :d, :p, :a)"), {"id": uuid4(), "c": cid, "d": depts[dept], "p": PERIOD, "a": amount})
+
+        # The demo company's mail domain, already proved (the .example domain has no real DNS to check).
+        conn.execute(text("INSERT INTO core.company_mail_domains (id, company_id, domain, provider, status, verify_token,"
+                          " created_by, verified_at) VALUES (:i, :c, 'bina.example', 'Microsoft 365', 'verified', :t, :u, now())"),
+                     {"i": uuid4(), "c": cid, "t": "abteilo-verify=" + secrets.token_hex(12), "u": created.owner_user_id})
 
         lena, jonas = users["lena.weber"], users["jonas.becker"]
         projects = {}

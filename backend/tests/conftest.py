@@ -54,6 +54,16 @@ def _alembic(action: str, target: str | None = None) -> None:
     getattr(command, action)(cfg, target or ("base" if action == "downgrade" else "head"))
 
 
+def clear_for_old_schema() -> None:
+    """Remove the seeded data that 0026 refuses to drop (mail domains, temporary passwords), so a test
+    can downgrade below them to check an older migration. TRUNCATE is not subject to RLS."""
+    owner = create_engine(OWNER_URL)
+    with owner.begin() as conn:
+        conn.execute(text("TRUNCATE core.company_mail_domains"))
+        conn.execute(text("UPDATE core.users SET temporary_password_until = NULL"))
+    owner.dispose()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def database():
     get_settings.cache_clear()

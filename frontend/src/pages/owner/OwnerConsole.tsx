@@ -7,6 +7,7 @@ import { Departments } from "./Departments";
 import { Members } from "./People";
 import { AuditLog, DataRetention, Settings, Usage } from "./Sections";
 import Models from "./Models";
+import { SignInSecurity } from "./SignIn";
 import OverviewTab from "./Overview";
 
 type Part = [key: string, label: string, perm: string];
@@ -23,7 +24,7 @@ export const ADMIN_PAGES: { key: string; title: string; description: string; par
     parts: [["audit", "Audit log", "audit.read"]] },
   { key: "settings", title: "Company settings", description: "Company details, departments and data retention.",
     parts: [["settings", "General", "company.settings.manage"], ["departments", "Departments", "department.manage"],
-            ["data", "Data & retention", "company.settings.manage"]] },
+            ["data", "Data & retention", "company.settings.manage"], ["signin", "Sign-in and security", "member.manage"]] },
 ];
 
 export default function OwnerConsole() {
@@ -58,6 +59,7 @@ export default function OwnerConsole() {
         {active === "settings" && <Settings />}
         {active === "departments" && <Departments />}
         {active === "data" && <DataRetention />}
+        {active === "signin" && <SignInSecurity />}
       </TabPanel>
     </div>
   );

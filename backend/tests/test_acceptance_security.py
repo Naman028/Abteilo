@@ -121,6 +121,7 @@ def test_no_endpoint_grants_elevated_roles_directly(login):
 
 # --- Permission matrix for every administrative endpoint -----------------------------------
 MISSING = "00000000-0000-0000-0000-0000000000e1"   # a well-formed id that names nothing
+MISSING_DOMAIN = "00000000-0000-0000-0000-0000000000d1"
 
 
 def _admin_matrix(ids: dict) -> list[tuple[str, str, str, dict | None, dict | None]]:
@@ -156,6 +157,13 @@ def _admin_matrix(ids: dict) -> list[tuple[str, str, str, dict | None, dict | No
         ("DELETE", f"/api/admin/members/{lena}/roles/{lena_role}", "member.manage|it.access.approve", None, None),
         ("POST", f"/api/admin/members/{lena}/mfa/reset", "member.manage", None, None),
         ("POST", f"/api/admin/members/{lena}/password", "member.manage", {"new_password": "matrix-password-1"}, None),
+        ("POST", f"/api/admin/members/{lena}/temporary-password", "member.manage", None, None),
+        ("GET", "/api/admin/sign-in", "member.manage", None, None),
+        ("POST", "/api/admin/mail-domains", "member.manage", {"domain": "matrix.example", "provider": "Google Workspace"}, None),
+        ("POST", f"/api/admin/mail-domains/{MISSING_DOMAIN}/check", "member.manage", None, None),
+        ("POST", f"/api/admin/mail-domains/{MISSING_DOMAIN}/remove", "member.manage", None, None),
+        ("POST", "/api/admin/accounts", "member.manage", {"display_name": "Matrix Account", "department_id": eng,
+                                                           "email": "matrix.account@bina.example"}, None),
         ("GET", "/api/admin/models", "model.manage", None, None),
         ("POST", "/api/admin/models", "model.manage", {"code": "extra_local", "display_name": "Extra", "provider": "ollama",
                                                         "model_name": "llama3.2"}, None),
@@ -191,7 +199,7 @@ def test_admin_permission_matrix(login):
     matrix = _admin_matrix(ids)
 
     covered = {(m, p.replace(ids["eng"], "{department_id}").replace(ids["lena_role"], "{assignment_id}")
-                .replace(ids["lena"], "{user_id}").replace(MISSING, "{exception_id}").replace("general_local", "{code}").replace("scripted", "{code}")
+                .replace(ids["lena"], "{user_id}").replace(MISSING, "{exception_id}").replace(MISSING_DOMAIN, "{domain_id}").replace("general_local", "{code}").replace("scripted", "{code}")
                 .replace("extra_local", "{code}").replace("/anthropic/", "/{provider}/"))
                for m, p, *_ in matrix}
     routes = {(m, r.path) for r in api_routes() if r.path.startswith("/api/admin") for m in r.methods - {"HEAD"}}
@@ -232,6 +240,7 @@ def test_old_sessions_are_rejected_by_every_protected_route(login, app, action):
         assert owner.patch(f"/api/admin/members/{jonas_id}", json={"status": "disabled"}).status_code == 200
     # Sign-in steps: the code steps need a valid challenge from a correct password instead of a session.
     public = {"/api/auth/login", "/api/auth/logout", "/api/auth/mfa", "/api/auth/mfa/setup", "/api/auth/mfa/setup/confirm",
+              "/api/auth/first/password",
               "/api/auth/providers", "/api/auth/oidc/start", "/api/auth/oidc/callback",
               "/api/docs", "/api/openapi.json", "/api/docs/oauth2-redirect"}
     checked = 0
@@ -251,16 +260,21 @@ def test_old_sessions_are_rejected_by_every_protected_route(login, app, action):
     assert checked > 60  # every protected route was exercised, not a sample
 
 
+NEW_PASSWORD = "Kettle!Harbor7Lime"
+
+
 def test_self_service_password_change(login, app):
     here, elsewhere = login(JONAS), login(JONAS)
     wrong = here.post("/api/me/password", json={"current_password": "not-my-password", "new_password": "brand-new-password"})
     assert wrong.status_code == 422 and wrong.json()["error"]["code"] == "AUTH_CURRENT_PASSWORD_INCORRECT"
-    assert here.post("/api/me/password", json={"current_password": PASSWORD, "new_password": "brand-new-password"}).status_code == 204
+    weak = here.post("/api/me/password", json={"current_password": PASSWORD, "new_password": "brand-new-password"})
+    assert weak.status_code == 422 and weak.json()["error"]["code"] == "AUTH_PASSWORD_RULE"   # the first-sign-in rules apply
+    assert here.post("/api/me/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}).status_code == 204
     assert here.get("/api/me").status_code == 200          # this session stays signed in
     assert elsewhere.get("/api/me").status_code == 401     # every other session is signed out
     fresh = TestClient(app)
     assert fresh.post("/api/auth/login", json={"email": JONAS, "password": PASSWORD}).status_code == 401
-    assert fresh.post("/api/auth/login", json={"email": JONAS, "password": "brand-new-password"}).status_code == 200
+    assert fresh.post("/api/auth/login", json={"email": JONAS, "password": NEW_PASSWORD}).status_code == 200
     with owner_conn() as conn:
         assert conn.execute(text("SELECT count(*) FROM core.audit_events WHERE action = 'auth.password_changed'"
                                  " AND resource_id = :u"), {"u": str(user_id(JONAS))}).scalar() == 1

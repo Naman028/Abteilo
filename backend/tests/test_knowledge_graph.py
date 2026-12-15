@@ -14,7 +14,7 @@ from abteilo.graph_extraction import extract_company
 from abteilo.graph_projection import project_company
 from abteilo.templates import MAJOR_DEPARTMENTS
 from eval.graph import run_cases
-from tests.conftest import PASSWORD, _alembic, department_id, owner_conn, user_id
+from tests.conftest import PASSWORD, _alembic, clear_for_old_schema, department_id, owner_conn, user_id
 
 
 def _entity(kind: str, where: str, **params):
@@ -315,6 +315,7 @@ def contaminated(demo):
     """Schema 0005 with the defect's footprint in BINA's graph: a Nordwerk-only person and an edge to them."""
     project_company(demo)
     nord = _second_company()
+    clear_for_old_schema()
     _alembic("downgrade", "0005")
     try:
         with owner_conn() as conn:

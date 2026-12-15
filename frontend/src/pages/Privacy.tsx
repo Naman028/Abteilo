@@ -98,7 +98,8 @@ function ChangePassword() {
         </label>
       </div>
       <p className="sub" style={{ fontSize: "0.8rem" }}>
-        At least 12 characters. Changing it signs you out on your other devices; this one stays signed in.
+        At least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol; not your name, your
+        email or a common password. Changing it signs you out on your other devices; this one stays signed in.
       </p>
       <button className="primary" disabled={busy}>{busy ? "Changing…" : "Change password"}</button>
       {error && <div className="error">{error}</div>}
