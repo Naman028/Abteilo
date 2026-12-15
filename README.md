@@ -23,6 +23,11 @@ models by default.
   project. Attach text, Markdown, CSV, PDF or Word files to a message, or add Knowledge
   documents you may read. Files and documents are quoted as sources, never treated as proof
   of a current state. Projects and files are private to you, like chats.
+- **Project libraries.** Every Work Hub project has its own Knowledge library next to the
+  department libraries, with versions, archive and restore. A document can be limited to the
+  project's lead and members; a private project's documents are hidden from anyone who cannot
+  see the project. Assistant projects linked to a Work Hub project read its library. Text,
+  Markdown, CSV, PDF, Word and Excel (.xlsx) files are accepted; only their text is searched.
 - **Purchase-review workflows.** The owner sets up who signs a purchase: a finance stage
   for every request, plus optional sign-offs by the department lead or the owner from an
   amount upwards. Workflows are versioned; a request keeps the version it was submitted

@@ -1066,3 +1066,30 @@ button.link:hover { background: none; color: var(--text); }
 .ai-ctx-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ai-ctx-x { display: none; }
 @media (max-width: 1180px) { .ai-ctx-x { display: grid; } }
+
+/* Knowledge: a library per Work Hub project (converted from the design mockup). */
+.drop-input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.kp { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+.kp-list h2 { margin: 0; }
+.kp-list ul { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 4px; }
+.kp-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 10px; background: none; text-align: left; }
+.kp-list button:hover { background: var(--surface-2); }
+.kp-list button.on { border-color: var(--accent); background: var(--accent-soft); }
+.kp-list b { display: block; font-size: .88rem; }
+.kp-list small { color: var(--muted); font-size: .76rem; }
+.kp-main { display: grid; gap: 16px; min-width: 0; }
+.kp-head { display: flex; align-items: flex-start; gap: 12px; }
+.kp-head > div { flex: 1; min-width: 0; }
+.kp-head h2 { margin: 0; }
+.kp-head .sub { margin: 4px 0 0; }
+.kp-tools { gap: 12px; margin: 12px 0; flex-wrap: wrap; }
+.kp-tools input[type=search] { flex: 1; min-width: 200px; }
+.kp tr.on td { background: var(--accent-soft); }
+.kp-acts { white-space: nowrap; text-align: right; }
+.kp-acts button { min-height: 28px; padding: 2px 10px; font-size: .8rem; margin-left: 4px; }
+.kp-text { margin: 12px 0 0; line-height: 1.6; white-space: pre-wrap; }
+.kp-drop { position: relative; display: grid; place-items: center; min-height: 92px; padding: 16px; border: 1.5px dashed var(--border); border-radius: 12px; color: var(--muted); text-align: center; cursor: pointer; }
+.kp-drop:hover, .kp-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.kp-drop.has { border-style: solid; color: var(--text); }
+.kp-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+@media (max-width: 860px) { .kp { grid-template-columns: 1fr; } .kp-acts button[data-ver] { display: none; } }

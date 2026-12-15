@@ -25,7 +25,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 # Document uploads carry a file of up to extract.MAX_ORIGINAL_BYTES plus the multipart form around it.
 MAX_UPLOAD_BODY_BYTES = MAX_ORIGINAL_BYTES + 64 * 1024
 _UPLOAD_PATH = re.compile(r"^/api/(departments/[^/]+/documents|documents/[^/]+/versions"
-                          r"|assistant/files|assistant/projects/[^/]+/files)$")
+                          r"|assistant/files|assistant/projects/[^/]+/files|knowledge/projects/[^/]+/documents)$")
 # Every /api route lives on one of these routers; the security tests enumerate them from here.
 API_ROUTERS = (me.router, engineering.router, finance.router, hr.router, it.router, documents.router,
                assistant.router, assistant_context.router, reports.router, admin.router, overview.router, graph.router,

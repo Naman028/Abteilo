@@ -73,10 +73,14 @@ def test_unreadable_or_unsupported_files_are_refused_with_a_reason(login):
         "broken.pdf": (b"%PDF-1.7\n this is not a real PDF", "DOCUMENT_UNREADABLE"),
         "old.doc": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 64, "DOCUMENT_UNREADABLE"),
     }
+    slides = io.BytesIO()
+    with zipfile.ZipFile(slides, "w") as z:                 # a presentation renamed to .docx
+        z.writestr("ppt/presentation.xml", "<presentation/>")
+    cases["renamed.docx"] = (slides.getvalue(), "DOCUMENT_UNREADABLE")
     sheet = io.BytesIO()
-    with zipfile.ZipFile(sheet, "w") as z:                  # a spreadsheet renamed to .docx
+    with zipfile.ZipFile(sheet, "w") as z:                  # a workbook without any sheet
         z.writestr("xl/workbook.xml", "<workbook/>")
-    cases["renamed.docx"] = (sheet.getvalue(), "DOCUMENT_UNREADABLE")
+    cases["empty.xlsx"] = (sheet.getvalue(), "DOCUMENT_NO_TEXT")
     for name, (raw, code) in cases.items():
         r = _upload(lena, eng, name, raw)
         assert (r.status_code, r.json()["error"]["code"]) == (422, code), name

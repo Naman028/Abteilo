@@ -39,7 +39,7 @@ MAX_UNSENT_FILES = 30
 MAX_TEXT_BYTES = 1_048_576
 MAX_CONTEXT_ITEMS = 6
 MAX_CONTEXT_CHARS = 8_000
-EXTENSIONS = {"txt": "text", "md": "markdown", "csv": "csv", "pdf": "pdf", "docx": "docx"}
+EXTENSIONS = {"txt": "text", "md": "markdown", "csv": "csv", "pdf": "pdf", "docx": "docx", "xlsx": "xlsx"}
 _WORD = re.compile(r"[\w-]{4,}", re.UNICODE)
 _STOP = {"what", "which", "when", "where", "does", "have", "with", "this", "that", "from", "about", "there", "their",
          "they", "them", "were", "will", "would", "should", "could", "please", "tell", "show", "give", "need", "still",
@@ -48,7 +48,7 @@ _STOP = {"what", "which", "when", "where", "does", "have", "with", "this", "that
 
 class FileTypeNotSupported(AppError):
     status_code, code, message = (415, "FILE_TYPE_NOT_SUPPORTED",
-                                  "The assistant reads text, Markdown, CSV, PDF and Word (.docx) files.")
+                                  "The assistant reads text, Markdown, CSV, PDF, Word (.docx) and Excel (.xlsx) files.")
 
 
 class FileTooLarge(AppError):
@@ -70,6 +70,16 @@ class HubLink(BaseModel):
     name: str
 
 
+class LibraryDoc(BaseModel):
+    """A document in the linked Work Hub project's Knowledge library that the person may read."""
+    id: UUID
+    title: str
+    classification: str
+    current_version: int
+    original_file_name: str | None
+    updated_at: datetime
+
+
 class ProjectView(BaseModel):
     id: UUID
     name: str
@@ -79,6 +89,7 @@ class ProjectView(BaseModel):
     hub_project: HubLink | None        # None when not linked, or when the person can no longer see it
     chat_count: int
     files: list[FileView]
+    library: list[LibraryDoc] = []     # the linked Work Hub project's Knowledge documents, read with every answer
     created_at: datetime
     updated_at: datetime
 
@@ -98,6 +109,9 @@ class KnowledgeDoc(BaseModel):
     classification: str
     current_version: int
     updated_at: datetime
+    project_id: UUID | None = None     # set for a document in a Work Hub project's library
+    project_code: str | None = None
+    project_name: str | None = None
 
 
 class DocRef(BaseModel):
@@ -133,7 +147,7 @@ async def _read(file: UploadFile) -> tuple[str, str, str, int]:
     if len(raw) > MAX_ORIGINAL_BYTES:
         raise FileTooLarge()
     found = kind_of(raw)
-    if kind in ("pdf", "docx"):
+    if kind in ("pdf", "docx", "xlsx"):
         if found != kind:
             raise FileTypeNotSupported("This file's content does not match its name.")
         content = await run_in_threadpool(extract_text, raw, kind)  # isolated process with a time limit
@@ -180,10 +194,21 @@ def _projects(conn: Connection, p: Principal, project_id: UUID | None = None) ->
                           {"ids": [r["id"] for r in rows]}).mappings():
         files.setdefault(f["project_id"], []).append(FileView(**f))
     links = _hub_links(conn, p, [r["hub_project_id"] for r in rows if r["hub_project_id"]])
+    library: dict[UUID, list[LibraryDoc]] = {}
+    if links:
+        clause, params = documents._visibility(p)
+        for d in conn.execute(text(
+                "SELECT d.id, d.project_id, d.title, d.classification, d.current_version, f.file_name AS original_file_name,"
+                " d.updated_at FROM core.documents d JOIN core.document_versions cv ON cv.document_id = d.id"
+                " AND cv.version = d.current_version LEFT JOIN core.document_files f ON f.version_id = cv.id"
+                f" WHERE d.project_id = ANY(:ids) AND {clause} ORDER BY lower(d.title)"),
+                {**params, "ids": list(links)}).mappings():
+            library.setdefault(d["project_id"], []).append(LibraryDoc(**d))
     return [ProjectView(id=r["id"], name=r["name"], description=r["description"], instructions=r["instructions"],
                         hub_project_id=r["hub_project_id"], hub_project=links.get(r["hub_project_id"]),
-                        chat_count=r["chat_count"], files=files.get(r["id"], []), created_at=r["created_at"],
-                        updated_at=r["updated_at"]) for r in rows]
+                        chat_count=r["chat_count"], files=files.get(r["id"], []),
+                        library=library.get(r["hub_project_id"], []) if r["hub_project_id"] in links else [],
+                        created_at=r["created_at"], updated_at=r["updated_at"]) for r in rows]
 
 
 def _one(conn: Connection, p: Principal, project_id: UUID) -> ProjectView:
@@ -303,8 +328,9 @@ def api_knowledge(p: Principal = Depends(current_principal)):
         clause, params = documents._visibility(p)
         rows = conn.execute(text(
             "SELECT d.id, d.title, d.department_id, dep.name AS department_name, d.classification, d.current_version,"
-            " d.updated_at FROM core.documents d JOIN core.departments dep ON dep.id = d.department_id"
-            f" WHERE {clause} ORDER BY dep.name, lower(d.title) LIMIT 300"), params).mappings()
+            " d.updated_at, d.project_id, pr.code AS project_code, pr.name AS project_name FROM core.documents d"
+            " JOIN core.departments dep ON dep.id = d.department_id LEFT JOIN core.projects pr ON pr.id = d.project_id"
+            f" WHERE {clause} ORDER BY pr.code NULLS LAST, dep.name, lower(d.title) LIMIT 300"), params).mappings()
         return [KnowledgeDoc(**r) for r in rows]
 
 
@@ -393,6 +419,16 @@ def build(conn: Connection, p: Principal, question: str, conversation_id: UUID |
             for f in conn.execute(text("SELECT id, name, content, created_at FROM conv.files WHERE project_id = :id"),
                                   {"id": project_id}):
                 sources.append((f.name, "project_file", str(f.id), f.content, f.created_at, False))
+    if hub_id is not None and hub_id in _hub_links(conn, p, [hub_id]):
+        # The linked Work Hub project's Knowledge library, opened with the person's own permissions (INT-06).
+        clause, params = documents._visibility(p)
+        lib = conn.execute(text(f"SELECT d.id FROM core.documents d WHERE d.project_id = :pr AND {clause}"
+                                " ORDER BY d.updated_at DESC LIMIT 20"), {**params, "pr": hub_id}).scalars().all()
+        for doc_id in lib:
+            if doc_id in attach.document_ids:
+                continue
+            doc = documents.open_document(conn, p, doc_id)
+            sources.append((doc.title, "document", str(doc.id), doc.content, doc.updated_at, False))
     words = _words(question)
     scored = sorted((x for s in sources for x in _passages(s, words)), key=lambda x: (-x[1], -x[0], x[2]))
     chosen: list[Evidence] = []

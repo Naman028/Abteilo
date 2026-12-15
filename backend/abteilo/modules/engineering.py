@@ -213,21 +213,23 @@ class AddComment(BaseModel):
 
 # --- Who may read a project -------------------------------------------------------------------------------------
 
-def visible_projects(p: Principal) -> tuple[str, dict]:
-    """SQL condition (on project alias ``p``) for the projects the person may read, with its parameters."""
+def visible_projects(p: Principal, alias: str = "p", prefix: str = "") -> tuple[str, dict]:
+    """SQL condition (on project alias ``p``) for the projects the person may read, with its parameters. ``prefix``
+    names the parameters apart when the condition is embedded in another query with its own."""
+    a, k = alias, prefix
     sql = (
-        "(p.access = 'company'"
-        " OR (p.access = 'department' AND (:read_all OR p.department_id = ANY(CAST(:read_d AS uuid[]))))"
-        " OR (p.access = 'private' AND ((:manage_all OR p.department_id = ANY(CAST(:manage_d AS uuid[])))"
-        "     OR p.lead_id = :me OR p.created_by = :me OR EXISTS (SELECT 1 FROM core.project_members pm"
-        "        WHERE pm.company_id = p.company_id AND pm.project_id = p.id AND pm.user_id = :me))))"
+        f"({a}.access = 'company'"
+        f" OR ({a}.access = 'department' AND (:{k}read_all OR {a}.department_id = ANY(CAST(:{k}read_d AS uuid[]))))"
+        f" OR ({a}.access = 'private' AND ((:{k}manage_all OR {a}.department_id = ANY(CAST(:{k}manage_d AS uuid[])))"
+        f"     OR {a}.lead_id = :{k}me OR {a}.created_by = :{k}me OR EXISTS (SELECT 1 FROM core.project_members {a}m"
+        f"        WHERE {a}m.company_id = {a}.company_id AND {a}m.project_id = {a}.id AND {a}m.user_id = :{k}me))))"
     )
     return sql, {
-        "read_all": p.has_company_wide("engineering.project.read"),
-        "read_d": [str(d) for d in p.departments_with("engineering.project.read")],
-        "manage_all": p.has_company_wide("engineering.project.manage"),
-        "manage_d": [str(d) for d in p.departments_with("engineering.project.manage")],
-        "me": p.user_id,
+        f"{k}read_all": p.has_company_wide("engineering.project.read"),
+        f"{k}read_d": [str(d) for d in p.departments_with("engineering.project.read")],
+        f"{k}manage_all": p.has_company_wide("engineering.project.manage"),
+        f"{k}manage_d": [str(d) for d in p.departments_with("engineering.project.manage")],
+        f"{k}me": p.user_id,
     }
 
 

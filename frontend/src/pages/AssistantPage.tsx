@@ -1,5 +1,5 @@
 import { DragEvent, FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, streamEvents } from "../api";
 import { Live, Reply, sourceKind } from "../components/Assistant";
 import { useMe } from "../hooks";
@@ -16,7 +16,7 @@ const EXAMPLES: Record<string, string[]> = {
   custom: ["Summarise our department documents.", "What changed in our documents recently?"],
 };
 const REPORT = "Make me a PDF report of the current progress";
-const ACCEPT = ".txt,.md,.csv,.pdf,.docx";
+const ACCEPT = ".txt,.md,.csv,.pdf,.docx,.xlsx";
 const MAX_ATTACH = 10;
 
 const P = {
@@ -27,7 +27,7 @@ const P = {
   panel: "M4 5h16v14H4zM15 5v14", menu: "M4 7h16M4 12h16M4 17h16", file: "M7 3h7l5 5v13H7zM14 3v5h5",
 };
 const Svg = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
-const KIND: Record<string, string> = { text: "Text", markdown: "Markdown", csv: "CSV", pdf: "PDF", docx: "Word" };
+const KIND: Record<string, string> = { text: "Text", markdown: "Markdown", csv: "CSV", pdf: "PDF", docx: "Word", xlsx: "Excel" };
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
@@ -604,13 +604,23 @@ export default function AssistantPage() {
                 <button type="button" onClick={() => projectFile.current?.click()}><Svg d={P.plus} /> Add files</button>
                 <input ref={projectFile} type="file" multiple hidden accept={ACCEPT}
                        onChange={(e) => { if (e.target.files?.length) addProjectFiles(project, e.target.files); e.target.value = ""; }} />
-                <h4>From the Work Hub{project.hub_project ? `, ${project.hub_project.code}` : ""}</h4>
-                {project.hub_project
-                  ? <p className="ai-instr sub">{project.hub_project.code} {project.hub_project.name}: its tasks and statuses are read live with every answer.</p>
-                  : project.hub_project_id
-                    ? <p className="ai-instr sub">The linked Work Hub project is no longer visible to you, so it is not used.</p>
-                    : <p className="ai-instr sub">Link a Work Hub project to use its tasks and statuses.{" "}
-                        <button type="button" className="link" onClick={() => setDialog({ kind: "project", project })}>Link one</button></p>}
+                <h4>From Knowledge{project.hub_project ? `, ${project.hub_project.code}` : ""}</h4>
+                {project.hub_project ? (
+                  <>
+                    <ul className="ai-files">
+                      {project.library.map((d) => (
+                        <li key={d.id}><Svg d={P.book} /><span><b>{d.title}</b>
+                          <small>{d.original_file_name ? KIND[d.original_file_name.split(".").pop()?.toLowerCase() ?? ""] ?? "File" : "Text"}, v{d.current_version}, {d.classification}</small></span></li>
+                      ))}
+                      {project.library.length === 0 && <li className="sub">No documents for {project.hub_project.code} yet.</li>}
+                    </ul>
+                    <Link className="ai-more" to={`/knowledge#projects=${encodeURIComponent(project.hub_project.code)}`}>Add documents in Knowledge</Link>
+                    <p className="ai-instr sub">{project.hub_project.code} {project.hub_project.name}: its tasks and statuses are also read live with every answer.</p>
+                  </>
+                ) : project.hub_project_id
+                  ? <p className="ai-instr sub">The linked Work Hub project is no longer visible to you, so its documents are not used.</p>
+                  : <p className="sub">Link a Work Hub project to use its Knowledge documents.{" "}
+                      <button type="button" className="link" onClick={() => setDialog({ kind: "project", project })}>Link one</button></p>}
               </section>
             )}
             {chatId && chat && (

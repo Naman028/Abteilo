@@ -238,8 +238,28 @@ export interface DocumentView {
   current_version: number;
   updated_at: string;
   index_status: "pending" | "indexed" | "failed";
-  /** Set when the current version came from a PDF or Word file; the original can be downloaded. */
+  /** Set when the current version came from a PDF, Word or Excel file; the original can be downloaded. */
   original_file_name?: string | null;
+  status?: "active" | "archived";
+  /** Set for a document in a Work Hub project's library. */
+  project_id?: string | null;
+  /** Of the original file, else of the text. */
+  size_bytes?: number;
+}
+
+/** A Work Hub project's Knowledge library. */
+export interface ProjectLibrary {
+  id: string;
+  code: string;
+  name: string;
+  department_id: string;
+  department_name: string;
+  lead_name: string | null;
+  status: string;
+  document_count: number;
+  can_write: boolean;
+  /** Your own assistant projects that read this library. */
+  assistant_projects: { id: string; name: string }[];
 }
 
 export interface SearchHit {
@@ -341,7 +361,7 @@ export interface Conversation {
 export interface AiFile {
   id: string;
   name: string;
-  kind: "text" | "markdown" | "csv" | "pdf" | "docx";
+  kind: "text" | "markdown" | "csv" | "pdf" | "docx" | "xlsx";
   size_bytes: number;
   created_at: string;
 }
@@ -358,6 +378,8 @@ export interface AiProject {
   hub_project: HubLink | null;
   chat_count: number;
   files: AiFile[];
+  /** The linked Work Hub project's Knowledge documents, read with every answer. */
+  library: { id: string; title: string; classification: string; current_version: number; original_file_name: string | null; updated_at: string }[];
 }
 
 export interface KnowledgeDoc {
@@ -368,6 +390,9 @@ export interface KnowledgeDoc {
   classification: string;
   current_version: number;
   updated_at: string;
+  project_id?: string | null;
+  project_code?: string | null;
+  project_name?: string | null;
 }
 
 export interface ChatMessage {

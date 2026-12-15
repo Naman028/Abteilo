@@ -129,11 +129,13 @@ export function KnowledgePicker({ chosen, onAdd, onClose }: {
       setError(e instanceof ApiError ? e.message : "Knowledge could not be loaded.");
     });
   }, []);
-  const groups = [...new Set((docs ?? []).map((d) => d.department_name))];
+  // Project libraries first (by Work Hub project), then the department libraries.
+  const groupOf = (d: KnowledgeDoc) => (d.project_code ? `${d.project_code} ${d.project_name ?? ""}`.trim() : d.department_name);
+  const groups = [...new Set((docs ?? []).map(groupOf))];
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <Box title="Add from Knowledge" onClose={onClose} onSubmit={() => onAdd((docs ?? []).filter((d) => picked.has(d.id)))}
-         foot={<><Link to="/knowledge" className="ai-more">Open Knowledge</Link><span className="spacer" />
+         foot={<><Link to="/knowledge#projects" className="ai-more">Open Knowledge</Link><span className="spacer" />
            <button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={docs === null}>Add to message</button></>}>
       <div className="wide ai-kb">
         {docs === null && <p className="sub">Loading documents…</p>}
@@ -142,7 +144,7 @@ export function KnowledgePicker({ chosen, onAdd, onClose }: {
         {groups.map((g) => (
           <fieldset key={g}>
             <legend>{g}</legend>
-            {docs!.filter((d) => d.department_name === g).map((d) => (
+            {docs!.filter((d) => groupOf(d) === g).map((d) => (
               <label key={d.id} className="hm-more">
                 <input type="checkbox" checked={picked.has(d.id)} onChange={() => toggle(d.id)} />{" "}
                 <span><b>{d.title}</b> <small className="sub">v{d.current_version}, {d.classification}</small></span>
