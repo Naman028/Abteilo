@@ -1093,3 +1093,106 @@ button.link:hover { background: none; color: var(--text); }
 .kp-drop.has { border-style: solid; color: var(--text); }
 .kp-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 @media (max-width: 860px) { .kp { grid-template-columns: 1fr; } .kp-acts button[data-ver] { display: none; } }
+
+/* ===== Brand mark (mockup styles.css 681-693, extra.css 331-336) ===== */
+.brand-mark { background: none; width: 28px; height: 28px; border-radius: 0; }
+.brand-mark .mark { width: 100%; height: 100%; fill: var(--accent); }
+.brand:hover .mark .leg, .brand:hover .mark .core { animation: piece 600ms cubic-bezier(.3,1.5,.5,1); }
+.mark path, .mark .core { transform-origin: 32px 32px; }
+@keyframes piece { from { opacity: 0; transform: rotate(-70deg) scale(.5); } }
+.mark .leg { fill: none; stroke: var(--accent); stroke-width: 12; stroke-linecap: round; }
+.mark .right { stroke-opacity: .6; }
+.mark .core { fill: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .mark path, .mark .core { animation: none !important; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* Bell popup */
+.bell { position: relative; }
+.bell .dot { display: none; }
+.bell-count { position: absolute; top: 0; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--bad); color: var(--surface); font-size: 10px; font-weight: 700; line-height: 16px; }
+.bell-panel { position: fixed; top: 52px; right: 16px; z-index: 80; width: min(380px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 70px)); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lift); transform-origin: calc(100% - 52px) 0; animation: pop 160ms cubic-bezier(.2, .9, .3, 1.1); }
+.bell-panel::before { content: ""; position: absolute; top: -6px; right: 52px; width: 10px; height: 10px; background: var(--surface); border-left: 1px solid var(--border); border-top: 1px solid var(--border); rotate: 45deg; }
+@keyframes pop { from { opacity: 0; transform: scale(.94) translateY(-6px); } }
+.bell-panel header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+.bell-panel header b { flex: 1; font-size: 1.05rem; }
+.bell-panel button { min-height: 0; }
+.bell-link { border: 0; background: none; color: var(--accent); padding: 2px 4px; font-size: .82rem; cursor: pointer; }
+.bell-tabs { display: flex; gap: 4px; padding: 0 14px 8px; border-bottom: 1px solid var(--border); }
+.bell-tabs button { border: 0; background: none; padding: 3px 10px; border-radius: 99px; color: var(--muted); font-size: .85rem; cursor: pointer; }
+.bell-tabs button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.bell-list { overflow-y: auto; overscroll-behavior: contain; }
+.bell-item { display: grid; grid-template-columns: 32px 1fr 8px; gap: 10px; align-items: start; padding: 11px 14px; border-bottom: 1px solid var(--border); color: var(--text); }
+.bell-item:hover { background: var(--accent-soft); text-decoration: none; }
+.bell-item small { display: block; color: var(--muted); }
+.bell-item i { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--accent); }
+.bell-item.read i { visibility: hidden; }
+.bell-panel footer { padding: 9px 14px; text-align: center; border-top: 1px solid var(--border); }
+
+/* ===== Shell from the mockups (extra.css): custom scroller, scroll areas, docked Ask bar, theme switch, page changes ===== */
+/* Custom scroller (scroller.js): the browser's own bars are hidden everywhere. */
+html, *, .sidebar, .tabs { scrollbar-width: none !important; }
+*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+/* Scrollbar: rounded dark track, gradient thumb. Quiet when idle, bright while scrolling or pointed at. */
+:root { --sc-track: color-mix(in srgb, var(--text) 9%, transparent); --sc-a: #c4b5ff; --sc-b: #6ea8fe; }
+:root[data-theme=light] { --sc-a: #6d5fe0; --sc-b: #2f7de1; }
+@media (prefers-color-scheme: light) { :root:not([data-theme=dark]) { --sc-a: #6d5fe0; --sc-b: #2f7de1; } }
+.sc-rail { position: fixed; z-index: 21; width: 8px; border-radius: 99px; background: var(--sc-track); opacity: 0; pointer-events: none; transition: opacity 260ms ease, width 160ms ease, height 160ms ease, margin 160ms ease; }
+.sc-rail.sc-x { width: auto; height: 8px; }
+.sc-rail.on { opacity: .75; pointer-events: auto; }
+.sc-rail.on.active, .sc-rail.on.hover, .sc-rail.on.drag { opacity: 1; }
+.sc-rail.sc-y.hover, .sc-rail.sc-y.drag { width: 11px; margin-left: -3px; }
+.sc-rail.sc-x.hover, .sc-rail.sc-x.drag { height: 11px; margin-top: -3px; }
+.sc-thumb { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; cursor: grab; touch-action: none;
+  background: linear-gradient(180deg, var(--sc-a), var(--sc-b)); box-shadow: 0 0 10px color-mix(in srgb, var(--sc-b) 35%, transparent), inset 0 1px 0 rgb(255 255 255 / .35); }
+.sc-rail.sc-x .sc-thumb { background: linear-gradient(90deg, var(--sc-a), var(--sc-b)); }
+.sc-rail.sc-y .sc-thumb { height: 36px; }
+.sc-rail.sc-x .sc-thumb { width: 36px; }
+.sc-rail.hover .sc-thumb { filter: brightness(1.12); }
+.sc-rail.drag .sc-thumb { filter: brightness(1.2); cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { .sc-rail { transition: opacity 260ms ease !important; } }
+
+/* Scroll areas: one scroll per region, smooth, and no scroll chaining into the page behind. */
+html { scroll-behavior: smooth; }
+.frame, .sidebar, .lane-body, .bell-list, .side .scroll, .drawer-n, .chat-history, .panel-table { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+@media (min-width: 861px) {
+  .shell { height: 100vh; height: 100dvh; overflow: hidden; }
+  .sidebar { height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .frame { height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .assistant { height: calc(100vh - 100px); }
+  .assistant .chat-history, .assistant .context-panel { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+}
+.panel-table { max-height: 62vh; overflow: auto; }
+.panel-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+/* The Ask bar stays where it is in the page instead of floating along while you scroll. */
+/* Ask bar: docked at the bottom of the page. It stays put while the page scrolls under a soft fade,
+   and the page ends above it, so the last row is never hidden. */
+.ask-dock { grid-column: 1 / -1; position: sticky; bottom: 0; z-index: 6; display: flex; justify-content: center;
+  margin: var(--s4) calc(-1 * var(--s6)) calc(-1 * var(--s5)); padding: 72px var(--s6) var(--s5); pointer-events: none; }
+/* Behind the bar: content blurs and darkens gradually, deepest at the very bottom of the screen. */
+.ask-dock::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  -webkit-backdrop-filter: blur(14px) saturate(120%); backdrop-filter: blur(14px) saturate(120%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 55%); mask-image: linear-gradient(to bottom, transparent, #000 55%);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 70%, transparent) 40%, color-mix(in srgb, var(--bg) 92%, #000) 100%); }
+.ask-dock .ask-bar { position: static; margin: 0; pointer-events: auto; }
+@media (max-width: 860px) { .ask-dock { margin-inline: calc(-1 * var(--s4)); padding-inline: var(--s4); } }
+
+/* Theme switch: one highlight that slides to the chosen theme. */
+.theme-switch { position: relative; isolation: isolate; }
+.theme-switch::before { content: ""; position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n, 3)); border-radius: 6px; background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / .14); transform: translateX(calc(var(--i, 2) * 100%)); transition: transform 260ms cubic-bezier(.3, 1.3, .5, 1); }
+.theme-switch button.active { background: none; box-shadow: none; }
+
+/* Moving between pages: the menu and top bar stay still, only the page changes. */
+@view-transition { navigation: auto; }
+.sidebar { view-transition-name: sidebar; }
+.topbar { view-transition-name: topbar; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 140ms; }
+@media (prefers-reduced-motion: reduce) { .theme-switch::before { transition: transform 260ms cubic-bezier(.3, 1.3, .5, 1) !important; } }
+/* Phone: wide tables scroll inside their card instead of pushing the page sideways. */
+@media (max-width: 860px) {
+  .card > table, .acc-table { display: block; max-width: 100%; overflow-x: auto; }
+  .card, .acc .card { min-width: 0; }
+}
+label.inline-select { flex-direction: row; }
+/* Search: the page behind dims and blurs so the box stands out. */
+.palette-backdrop { background: rgb(8 10 18 / .55); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+

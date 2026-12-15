@@ -30,13 +30,16 @@ const ADMIN_ICONS: Record<string, ReactNode> = {
 import { DeptMark, initials } from "./components/ui";
 import { Icon } from "./components/icons";
 import { type Theme, getTheme, setTheme } from "./theme";
+import { Brand } from "./components/Mark";
+import { BellButton, BellPanel } from "./components/Bell";
 
 const THEMES: [Theme, string][] = [["light", "Light"], ["dark", "Dark"], ["system", "System"]];
 
 function ThemeSwitch() {
   const [theme, choose] = useState<Theme>(getTheme);
   return (
-    <div className="theme-switch" role="radiogroup" aria-label="Theme">
+    <div className="theme-switch" role="radiogroup" aria-label="Theme"
+         style={{ ["--n" as string]: THEMES.length, ["--i" as string]: Math.max(0, THEMES.findIndex(([v]) => v === theme)) }}>
       {THEMES.map(([value, label]) => (
         <button key={value} type="button" role="radio" aria-checked={theme === value}
                 className={theme === value ? "active" : ""} onClick={() => { setTheme(value); choose(value); }}>
@@ -133,7 +136,7 @@ function Sidebar({ me, isOwner }: { me: Me; isOwner: boolean }) {
   const [deptOpen, setDeptOpen] = useState(true);
   return (
     <aside className="sidebar" aria-label="Main menu">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">a</span>abteilo</div>
+      <Brand />
       <div className="workspace-chip" title="Your company">
         {Icon.building}<span className="spacer">{me.company_name}</span>
       </div>
@@ -176,10 +179,9 @@ function Sidebar({ me, isOwner }: { me: Me; isOwner: boolean }) {
 }
 
 function TopBar({ me, logout, onMenu, onSearch }: { me: Me; logout: () => void; onMenu: () => void; onSearch: () => void }) {
-  const { items } = useWork();
-  const waiting = items.filter((i) => i.needsMe).length;
   const navigate = useNavigate();
   const [menu, setMenu] = useState(false);
+  const [bell, setBell] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -198,10 +200,8 @@ function TopBar({ me, logout, onMenu, onSearch }: { me: Me; logout: () => void; 
       <button type="button" className="search-trigger" onClick={onSearch}>
         {Icon.search}<span className="spacer">Search Abteilo…</span><kbd>{mac ? "⌘" : "Ctrl"} K</kbd>
       </button>
-      <button type="button" className="icon-btn bell" onClick={() => navigate("/notifications")}
-              aria-label={waiting ? `${waiting} decisions waiting` : "No decisions waiting"} title="Decisions waiting">
-        {Icon.bell}{waiting > 0 && <span className="dot" />}
-      </button>
+      <BellButton userId={me.user_id} open={bell} onToggle={() => setBell((b) => !b)} />
+      {bell && <BellPanel userId={me.user_id} onClose={() => setBell(false)} />}
       <div className="user-menu" ref={menuRef}>
         <button type="button" className="avatar-btn" aria-haspopup="menu" aria-label="Account menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
           <span className="avatar">{initials(me.display_name)}</span>{Icon.chevron}

@@ -146,6 +146,7 @@ export default function Today() {
       </aside>
 
       {scopes.length > 0 && (
+        <div className="ask-dock">
         <form className="ask-bar" onSubmit={submitAsk}>
           <span className="spark">{Icon.assistant}</span>
           <input value={ask} onChange={(e) => setAsk(e.target.value)} aria-label="Ask Abteilo" maxLength={4000}
@@ -159,6 +160,7 @@ export default function Today() {
           </label>
           <button className="send" aria-label="Ask" disabled={!ask.trim()}>{Icon.arrow}</button>
         </form>
+        </div>
       )}
     </div>
   );
