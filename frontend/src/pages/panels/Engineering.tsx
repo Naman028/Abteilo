@@ -3,8 +3,8 @@ import { api, day } from "../../api";
 import Connections from "../../components/Connections";
 import { useAction, useLoad } from "../../hooks";
 import type { Member, Project, Task, Workspace } from "../../types";
+import { nextOf, statusOf } from "../workhub/shared";
 
-const TASK_STATUSES = ["todo", "in_progress", "blocked", "done"];
 const PROJECT_STATUSES = ["planned", "active", "blocked", "done", "archived"];
 
 export default function Engineering({ ws }: { ws: Workspace }) {
@@ -65,7 +65,8 @@ export function NewProject({ departmentId, onCreated }: { departmentId: string; 
   };
   return (
     <form className="form inline" onSubmit={submit} style={{ marginTop: 14 }}>
-      <label>Code<input value={code} onChange={(e) => setCode(e.target.value)} placeholder="D12" required /></label>
+      <label>Key<input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} placeholder="D12"
+                      maxLength={6} pattern="[A-Z][A-Z0-9]{1,5}" title="2 to 6 capital letters or digits, starting with a letter" required /></label>
       <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
       <button className="primary" disabled={busy}>Create project</button>
       {error && <div className="error">{error}</div>}
@@ -110,13 +111,14 @@ export function ProjectDetail({ project, members, canManage, canWrite, onChanged
         <tbody>
           {(tasks.data ?? []).map((t) => (
             <tr key={t.id}>
-              <td>{t.title}</td><td>{t.assignee_name ?? "–"}{t.assignee_active === false && <> <span className="badge disabled">inactive</span></>}</td><td>{day(t.due_date)}</td>
+              <td><span className="mono sub">{t.key}</span> {t.title}</td><td>{t.assignee_name ?? "–"}{t.assignee_active === false && <> <span className="badge disabled">inactive</span></>}</td><td>{day(t.due_date)}</td>
               <td>
                 {canWrite ? (
                   <select value={t.status} onChange={(e) => run(() => api.patch(`/api/engineering/tasks/${t.id}`, { status: e.target.value })).then(refresh)}>
-                    {TASK_STATUSES.map((s) => <option key={s}>{s}</option>)}
+                    <option value={t.status}>{statusOf(project, t.status).name}</option>
+                    {nextOf(project, t).map((k) => <option key={k} value={k}>Move to {statusOf(project, k).name}</option>)}
                   </select>
-                ) : <span className={`badge ${t.status}`}>{t.status}</span>}
+                ) : <span className={`lz ${t.status_category ?? "todo"}`}>{t.status_name ?? t.status}</span>}
               </td>
             </tr>
           ))}

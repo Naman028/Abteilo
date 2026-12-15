@@ -37,11 +37,13 @@ _ENTITY_SQL = {
     "project": """
         SELECT p.id, p.code || ' ' || p.name, p.status, p.department_id, 'projects', p.department_id, NULL::uuid,
                p.status <> 'archived' AND d.status = 'active'
-        FROM core.projects p JOIN core.departments d ON d.id = p.department_id""",
+        FROM core.projects p JOIN core.departments d ON d.id = p.department_id
+        WHERE p.access <> 'private' AND p.deleted_at IS NULL""",
     "task": """
         SELECT t.id, t.title, t.status, p.department_id, 'projects', p.department_id, NULL::uuid,
                p.status <> 'archived' AND d.status = 'active'
-        FROM core.tasks t JOIN core.projects p ON p.id = t.project_id JOIN core.departments d ON d.id = p.department_id""",
+        FROM core.tasks t JOIN core.projects p ON p.id = t.project_id JOIN core.departments d ON d.id = p.department_id
+        WHERE p.access <> 'private' AND p.deleted_at IS NULL AND t.deleted_at IS NULL""",
     "person": """
         SELECT u.id, u.display_name, m.status, NULL::uuid, 'company', NULL::uuid, NULL::uuid,
                m.status = 'active' AND u.status = 'active'
@@ -171,7 +173,7 @@ def _desired_edges(conn: Connection) -> list[_Edge]:
 
     for r in conn.execute(text("SELECT id, department_id FROM core.documents")):
         add("department", r.department_id, "document", r.id, "owns", "record", "document", r.id)
-    projects = conn.execute(text("SELECT id, code FROM core.projects")).all()
+    projects = conn.execute(text("SELECT id, code FROM core.projects WHERE deleted_at IS NULL")).all()
     docs = conn.execute(text(
         "SELECT d.id, d.department_id, v.id AS version_id, v.content FROM core.documents d"
         " JOIN core.document_versions v ON v.document_id = d.id AND v.version = d.current_version")).all()

@@ -1058,8 +1058,9 @@ def api_data(p: Principal = Depends(current_principal)):
         depts = conn.execute(text(
             "SELECT d.id AS department_id, d.name AS department_name, d.status,"
             " (SELECT count(*) FROM core.documents x WHERE x.department_id = d.id) AS documents,"
-            " (SELECT count(*) FROM core.projects x WHERE x.department_id = d.id) AS projects,"
-            " (SELECT count(*) FROM core.tasks t JOIN core.projects x ON x.id = t.project_id WHERE x.department_id = d.id) AS tasks,"
+            " (SELECT count(*) FROM core.projects x WHERE x.department_id = d.id AND x.deleted_at IS NULL) AS projects,"
+            " (SELECT count(*) FROM core.tasks t JOIN core.projects x ON x.id = t.project_id WHERE x.department_id = d.id"
+            "  AND t.deleted_at IS NULL AND x.deleted_at IS NULL) AS tasks,"
             " (SELECT count(*) FROM core.purchase_requests x WHERE x.department_id = d.id) AS purchase_requests,"
             " count(v.id) FILTER (WHERE v.index_status = 'pending') AS index_pending,"
             " count(v.id) FILTER (WHERE v.index_status = 'indexed') AS index_indexed,"

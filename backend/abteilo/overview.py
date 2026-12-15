@@ -115,10 +115,11 @@ def build_overview(conn: Connection, p: Principal) -> Overview:
     )).mappings().one()
     blocked = conn.execute(text(
         "SELECT p.code, p.name, d.name AS department_name,"
-        " coalesce(array_agg(t.title ORDER BY t.title) FILTER (WHERE t.status = 'blocked'), '{}') AS blocked_tasks"
+        " coalesce(array_agg(t.title ORDER BY t.title) FILTER (WHERE s.category = 'blocked'), '{}') AS blocked_tasks"
         " FROM core.projects p JOIN core.departments d ON d.company_id = p.company_id AND d.id = p.department_id"
-        " LEFT JOIN core.tasks t ON t.company_id = p.company_id AND t.project_id = p.id"
-        " WHERE p.status = 'blocked' OR t.status = 'blocked'"
+        " LEFT JOIN core.tasks t ON t.company_id = p.company_id AND t.project_id = p.id AND t.deleted_at IS NULL"
+        " LEFT JOIN core.project_statuses s ON s.company_id = t.company_id AND s.project_id = t.project_id AND s.key = t.status"
+        " WHERE p.deleted_at IS NULL AND (p.status = 'blocked' OR s.category = 'blocked')"
         " GROUP BY p.code, p.name, d.name ORDER BY p.code LIMIT 20"
     )).mappings()
     pressure = conn.execute(text(
@@ -137,8 +138,8 @@ def build_overview(conn: Connection, p: Principal) -> Overview:
     departments = conn.execute(text(
         "SELECT d.id AS department_id, d.name,"
         " (SELECT count(DISTINCT ra.user_id) FROM core.role_assignments ra WHERE ra.department_id = d.id AND ra.revoked_at IS NULL) AS members,"
-        " (SELECT count(*) FROM core.projects x WHERE x.department_id = d.id AND x.status = 'active') AS active_projects,"
-        " (SELECT count(*) FROM core.projects x WHERE x.department_id = d.id AND x.status = 'blocked') AS blocked_projects,"
+        " (SELECT count(*) FROM core.projects x WHERE x.department_id = d.id AND x.status = 'active' AND x.deleted_at IS NULL) AS active_projects,"
+        " (SELECT count(*) FROM core.projects x WHERE x.department_id = d.id AND x.status = 'blocked' AND x.deleted_at IS NULL) AS blocked_projects,"
         " (SELECT count(*) FROM core.purchase_requests x WHERE x.department_id = d.id AND x.status = 'submitted') AS pending_purchases,"
         " (SELECT count(*) FROM core.documents x WHERE x.department_id = d.id AND x.status = 'active') AS documents"
         " FROM core.departments d WHERE d.status = 'active' ORDER BY d.name"

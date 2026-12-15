@@ -20,28 +20,85 @@ export interface Me {
   departments: { id: string; name: string }[];
 }
 
+export type StatusCategory = "todo" | "progress" | "blocked" | "done";
+export type Priority = "highest" | "high" | "medium" | "low" | "lowest";
+export type TaskKind = "task" | "story" | "bug";
+
+export interface WorkflowStatus {
+  key: string;
+  name: string;
+  category: StatusCategory;
+}
+
+export interface Workflow {
+  name: string;
+  any_move: boolean;
+  statuses: WorkflowStatus[];
+  moves: Record<string, string[]>;
+}
+
 export interface Project {
   id: string;
   department_id: string;
+  department_name?: string | null;
   code: string;
   name: string;
   description: string;
   status: string;
+  board_type?: "scrum" | "kanban";
+  lead_id?: string | null;
+  lead_name?: string | null;
+  access?: "department" | "company" | "private";
+  start_date?: string | null;
+  target_date?: string | null;
+  created_by?: string | null;
+  member_ids?: string[];
+  task_count?: number;
+  done_tasks?: number;
   open_tasks: number;
   blocked_tasks: number;
+  can_manage?: boolean;
+  can_write?: boolean;
+  workflow?: Workflow | null;
   updated_at: string;
 }
 
 export interface Task {
   id: string;
   project_id: string;
+  num?: number;
+  key?: string;
   title: string;
+  description?: string;
+  kind?: TaskKind;
+  priority?: Priority;
+  rank?: number;
+  in_sprint?: boolean;
   status: string;
+  status_name?: string;
+  status_category?: StatusCategory;
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_active?: boolean | null;
+  reporter_name?: string | null;
+  start_date?: string | null;
   due_date: string | null;
+  after_task_id?: string | null;
+  comment_count?: number;
   updated_at: string;
+}
+
+export interface Hub {
+  projects: Project[];
+  tasks: Task[];
+  complete: boolean;
+}
+
+export interface TaskComment {
+  id: string;
+  author_name: string;
+  body: string;
+  created_at: string;
 }
 
 export interface BudgetLine {

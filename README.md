@@ -13,6 +13,11 @@ models by default.
 - **Four working departments.** Engineering projects and tasks. Finance budgets and
   purchase approvals with budget limits. HR leave requests with balance checks. IT
   role changes that need a second person to approve.
+- **Work Hub.** Scrum and Kanban projects with a board, backlog, list and timeline. Each
+  project has its own workflow: its statuses become the board's columns, and a task can
+  only move along the arrows the workflow allows. Task keys (like `B04-7`) are never
+  reused. Private projects are visible only to the people added to them. Deleting a project
+  or task moves it to the recycle bin: the application can never erase business data.
 - **Purchase-review workflows.** The owner sets up who signs a purchase: a finance stage
   for every request, plus optional sign-offs by the department lead or the owner from an
   amount upwards. Workflows are versioned; a request keeps the version it was submitted

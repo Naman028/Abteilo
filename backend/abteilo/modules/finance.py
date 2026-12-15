@@ -171,7 +171,7 @@ def api_create_purchase_request(body: CreatePurchaseRequest, p: Principal = Depe
         load_department(conn, body.department_id)
         if body.project_id is not None:
             project_dept = conn.execute(
-                text("SELECT department_id FROM core.projects WHERE id = :p"), {"p": body.project_id}
+                text("SELECT department_id FROM core.projects WHERE id = :p AND deleted_at IS NULL"), {"p": body.project_id}
             ).scalar()
             if project_dept != body.department_id:
                 raise NotFound()
