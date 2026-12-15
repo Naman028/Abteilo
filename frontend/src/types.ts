@@ -256,6 +256,8 @@ export interface AssistantPayload {
   degradations?: { source: string; code: string }[];
   follow_up: string | null;
   model_profile: string;
+  /** The model that actually wrote the answer; absent when no model wrote it, and on replies stored before. */
+  answered_by?: { profile: string; provider: string; model: string; external: boolean; fallback: boolean } | null;
   tools_used: string[];
   timing?: { first_visible_ms: number | null; total_ms: number };
   report?: ReportRef | null;

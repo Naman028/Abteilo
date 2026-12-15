@@ -17,21 +17,25 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
   return <span className={`status ${tone}`}><span className="dot" aria-hidden="true" />{text}</span>;
 }
 
-/** Side panel over the page. Escape and the backdrop close it; focus moves in and returns afterwards. */
-export function Drawer({ title, sub, onClose, children, footer, wide }: {
+/** Side panel over the page (or, `centered`, a dialog box in the middle). Escape and the backdrop close it; focus
+ * moves in (to the element marked `data-autofocus`, else the first control) and returns afterwards. Pass a stable
+ * `onClose` (useCallback): a new function re-runs the focus step. */
+export function Drawer({ title, sub, onClose, children, footer, wide, centered }: {
   title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean;
+  centered?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("button, a[href], input, select, textarea")?.focus();
+    (ref.current?.querySelector<HTMLElement>("[data-autofocus]")
+      ?? ref.current?.querySelector<HTMLElement>("button, a[href], input, select, textarea"))?.focus();
     const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); back?.focus?.(); };
   }, [onClose]);
   return (
-    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section ref={ref} className={`drawer${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
+    <div className={`overlay${centered ? " center" : ""}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section ref={ref} className={`drawer${wide ? " wide" : ""}${centered ? " dialog" : ""}`} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
         <header className="drawer-head">
           <div><h2>{title}</h2>{sub && <p className="sub">{sub}</p>}</div>
           <button type="button" className="icon-btn" aria-label="Close panel" onClick={onClose}>

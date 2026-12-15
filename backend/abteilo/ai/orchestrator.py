@@ -27,7 +27,7 @@ from abteilo.ai import gateway
 from abteilo.ai.evidence import (_CODE, VERIFIER_VERSION, ClaimStatus, EvidenceItem, ReplyStatus, StatusConflict,
                                 VerifiedClaim, _canonical_statuses, detect_status_conflicts, reply_status,
                                 verify_claims)
-from abteilo.ai.providers import ChatMessage
+from abteilo.ai.providers import EXTERNAL_PROVIDERS, ChatMessage
 from abteilo.ai.tools import TOOLS, Evidence, ToolContext, ToolDegraded, relationship_evidence
 from abteilo.authz import Principal
 from sqlalchemy import text
@@ -111,6 +111,23 @@ class ReportRef(BaseModel):
     complete: bool
     format: Literal["pdf", "docx"]
     expires_at: datetime
+
+
+class AnsweredBy(BaseModel):
+    """The model that actually wrote the answer. After a fallback this is not the routed profile."""
+    profile: str        # the profile's display name
+    provider: str
+    model: str
+    external: bool      # the question and its evidence were sent to a provider outside the company
+    fallback: bool      # the routed profile was unavailable (or not allowed) and another profile in its chain answered
+
+
+def answered_by(routed: gateway.Profile, used: list[gateway.Profile]) -> AnsweredBy | None:
+    if not used:
+        return None
+    u = used[-1]
+    return AnsweredBy(profile=u.display_name, provider=u.provider, model=u.model_name,
+                      external=u.provider in EXTERNAL_PROVIDERS, fallback=u.code != (routed.stands_in_for or routed.code))
 
 
 class AssistantResult(BaseModel):
@@ -453,7 +470,8 @@ def _superseded(claim: AnswerClaim, conflicts: list[StatusConflict]) -> AnswerCl
 
 
 def finalize(prepared: Prepared, draft: Draft | None, claims: list[AnswerClaim] | None = None,
-             summary: tuple[str, ClaimStatus, str | None] | None = None) -> AssistantResult:
+             summary: tuple[str, ClaimStatus, str | None] | None = None,
+             used: list[gateway.Profile] | None = None) -> AssistantResult:
     """Assemble the final answer: verified claims, summary status and sources. Without a draft, the answer says the
     data available to the person cannot answer the question."""
     items = _items(prepared)
@@ -494,7 +512,8 @@ def finalize(prepared: Prepared, draft: Draft | None, claims: list[AnswerClaim] 
         missing=missing if result_outcome != "answered" else [],
         degradations=prepared.degradations,
         follow_up=((draft.follow_up or "").strip()[:300] or None) if draft else None,
-        model_profile=prepared.profile.display_name,
+        model_profile=(used[-1] if used else prepared.profile).display_name,
+        answered_by=answered_by(prepared.profile, used or []),
         tools_used=prepared.tools_used,
         source_conflicts=conflicts,
     )
@@ -506,10 +525,12 @@ def run(p: Principal, ws: Workspace, question: str, history: list[ChatMessage], 
     prepared = prepare(p, ws, question, history, task_class, conversation_id)
     if not prepared.answerable:
         return finalize(prepared, None)
+    used: list[gateway.Profile] = []
     draft = gateway.complete(p, prepared.profile, output_model=Draft, schema=DRAFT_SCHEMA, system=_answer_prompt(ws),
                              messages=_answer_messages(question, history, prepared), stage="answer",
-                             task_class=task_class, department_id=ws.department_id, conversation_id=conversation_id)
-    return finalize(prepared, draft)
+                             task_class=task_class, department_id=ws.department_id, conversation_id=conversation_id,
+                             answered=used)
+    return finalize(prepared, draft, used=used)
 
 
 # --- streaming --------------------------------------------------------------------------------------
@@ -596,9 +617,11 @@ def run_stream(p: Principal, ws: Workspace, question: str, history: list[ChatMes
     claims: list[AnswerClaim] = []
     summary: tuple[str, ClaimStatus, str | None] | None = None
     draft: Draft | None = None
+    used: list[gateway.Profile] = []
     chunks = gateway.stream(p, prepared.profile, output_model=Draft, schema=DRAFT_SCHEMA, system=_answer_prompt(ws),
                             messages=_answer_messages(question, history, prepared), stage="answer",
-                            task_class=task_class, department_id=ws.department_id, conversation_id=conversation_id)
+                            task_class=task_class, department_id=ws.department_id, conversation_id=conversation_id,
+                            answered=used)
     try:
         for item in chunks:
             if cancel.is_set():
@@ -634,4 +657,4 @@ def run_stream(p: Principal, ws: Workspace, question: str, history: list[ChatMes
     extra, _ = conflict_claims(prepared, final_claims)
     for claim in extra:
         yield "claim", claim
-    yield "result", finalize(prepared, draft, [*final_claims, *extra], summary)
+    yield "result", finalize(prepared, draft, [*final_claims, *extra], summary, used)

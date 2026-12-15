@@ -167,6 +167,10 @@ def _admin_matrix(ids: dict) -> list[tuple[str, str, str, dict | None, dict | No
         ("POST", "/api/admin/backups/run", "company.settings.manage", None, None),
         ("POST", "/api/admin/models/scripted/test", "model.manage", {}, None),
         ("GET", "/api/admin/model-providers", "model.manage", None, None),
+        ("GET", "/api/admin/model-providers/anthropic/models", "model.manage", None, None),
+        ("PUT", "/api/admin/model-providers/anthropic/key", "model.manage", {"api_key": "sk-ant-TEST" + "m" * 36}, None),
+        ("DELETE", "/api/admin/model-providers/anthropic/key", "model.manage", None, None),
+        ("DELETE", "/api/admin/models/extra_local", "model.manage", None, None),
         ("GET", "/api/admin/model-routes", "model.manage", None, None),
         ("PUT", "/api/admin/model-routes", "model.manage", {"department_id": None, "task_class": "general", "profile_code": "scripted"}, None),
         ("DELETE", "/api/admin/model-routes", "model.manage", None, {"department_id": eng, "task_class": "heavy"}),
@@ -187,7 +191,8 @@ def test_admin_permission_matrix(login):
     matrix = _admin_matrix(ids)
 
     covered = {(m, p.replace(ids["eng"], "{department_id}").replace(ids["lena_role"], "{assignment_id}")
-                .replace(ids["lena"], "{user_id}").replace(MISSING, "{exception_id}").replace("general_local", "{code}").replace("scripted", "{code}"))
+                .replace(ids["lena"], "{user_id}").replace(MISSING, "{exception_id}").replace("general_local", "{code}").replace("scripted", "{code}")
+                .replace("extra_local", "{code}").replace("/anthropic/", "/{provider}/"))
                for m, p, *_ in matrix}
     routes = {(m, r.path) for r in api_routes() if r.path.startswith("/api/admin") for m in r.methods - {"HEAD"}}
     assert routes == covered, f"admin routes without an expected permission: {routes - covered}"

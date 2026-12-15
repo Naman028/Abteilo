@@ -1,8 +1,10 @@
 """Model providers behind one protocol.
 
 A provider takes a system prompt, chat messages and a JSON schema and returns
-the model's JSON text plus token counts. Providers never see URLs or keys from
-the database; those come from server configuration only.
+the model's JSON text plus token counts. Local providers (Ollama, vLLM) read their
+URL from server configuration. External providers (Anthropic, OpenAI-compatible)
+receive their key and base URL as `credentials`, which the gateway gets from the
+one resolver, abteilo.ai.credentials.resolve; they never read a key themselves.
 
 Adding a provider type = implement `ModelProvider` and add it to `PROVIDERS`.
 """
@@ -12,12 +14,15 @@ import time
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import anthropic
 import httpx
 
 from abteilo.config import get_settings
+
+if TYPE_CHECKING:
+    from abteilo.ai.credentials import Credentials
 
 EXTERNAL_PROVIDERS = frozenset({"openai_compatible", "anthropic"})
 
@@ -46,7 +51,8 @@ class Completion:
 
 class ModelProvider(Protocol):
     def complete_json(
-        self, *, model: str, system: str, messages: list[ChatMessage], schema: dict, max_tokens: int, temperature: float
+        self, *, model: str, system: str, messages: list[ChatMessage], schema: dict, max_tokens: int, temperature: float,
+        credentials: "Credentials | None" = None,
     ) -> Completion: ...
 
 
@@ -55,7 +61,8 @@ class StreamingProvider(Protocol):
     Closing the iterator early must stop generation (the HTTP stream is closed)."""
 
     def stream_json(
-        self, *, model: str, system: str, messages: list[ChatMessage], schema: dict, max_tokens: int, temperature: float
+        self, *, model: str, system: str, messages: list[ChatMessage], schema: dict, max_tokens: int, temperature: float,
+        credentials: "Credentials | None" = None,
     ) -> Iterator[str | Completion]: ...
 
 
@@ -66,7 +73,7 @@ def _elapsed_ms(start: float) -> int:
 class OllamaProvider:
     """Local open-source models via Ollama's native chat API with schema-constrained output."""
 
-    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         settings = get_settings()
         start = time.monotonic()
         try:
@@ -90,16 +97,19 @@ class OllamaProvider:
             raise ProviderError("MODEL_NOT_INSTALLED")
         if response.status_code != 200:
             raise ProviderError("MODEL_UNAVAILABLE")
-        body = response.json()
-        return Completion(
-            text=body.get("message", {}).get("content", ""),
-            input_tokens=int(body.get("prompt_eval_count") or 0),
-            output_tokens=int(body.get("eval_count") or 0),
-            latency_ms=_elapsed_ms(start),
-        )
+        body = _body(response)
+        try:
+            return Completion(
+                text=(body.get("message") or {}).get("content") or "",
+                input_tokens=int(body.get("prompt_eval_count") or 0),
+                output_tokens=int(body.get("eval_count") or 0),
+                latency_ms=_elapsed_ms(start),
+            )
+        except _SHAPE_ERRORS as exc:
+            raise ProviderError("MODEL_UNAVAILABLE") from exc
 
 
-    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         settings = get_settings()
         start = time.monotonic()
         parts: list[str] = []
@@ -136,9 +146,25 @@ class OllamaProvider:
                         return
         except httpx.TimeoutException as exc:
             raise ProviderError("MODEL_TIMEOUT") from exc
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, *_SHAPE_ERRORS) as exc:
             raise ProviderError("MODEL_STREAM_INTERRUPTED") from exc
         raise ProviderError("MODEL_STREAM_INTERRUPTED")  # the stream ended without its final message
+
+
+# A body that parses but has another shape (a list, a string where an object belongs, a non-numeric count).
+_SHAPE_ERRORS = (ValueError, AttributeError, TypeError, IndexError, KeyError)
+
+
+def _body(response: httpx.Response) -> dict:
+    """The provider's JSON object. A 200 that is not one (a proxy's HTML page, a cut-off body) is an outage, not an
+    answer: it raises a ProviderError, so the gateway records it and falls back."""
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ProviderError("MODEL_UNAVAILABLE") from exc
+    if not isinstance(body, dict):
+        raise ProviderError("MODEL_UNAVAILABLE")
+    return body
 
 
 def _vllm_request(model, system, messages, schema, max_tokens, temperature, stream: bool) -> dict:
@@ -159,7 +185,7 @@ class VllmProvider:
     """Open-source models served by vLLM inside your own network (local, not external). vLLM batches many requests
     on one GPU, so concurrent users wait far less than with one-at-a-time serving. Speaks the OpenAI chat API."""
 
-    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         settings = get_settings()
         if not settings.vllm_url:
             raise ProviderError("PROVIDER_NOT_CONFIGURED")
@@ -176,12 +202,16 @@ class VllmProvider:
             raise ProviderError("MODEL_NOT_INSTALLED")
         if response.status_code != 200:
             raise ProviderError("MODEL_UNAVAILABLE")
-        body = response.json()
-        usage = body.get("usage") or {}
-        return Completion(((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "",
-                          int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0), _elapsed_ms(start))
+        body = _body(response)
+        try:
+            usage = body.get("usage") or {}
+            return Completion(((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "",
+                              int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0),
+                              _elapsed_ms(start))
+        except _SHAPE_ERRORS as exc:
+            raise ProviderError("MODEL_UNAVAILABLE") from exc
 
-    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         settings = get_settings()
         if not settings.vllm_url:
             raise ProviderError("PROVIDER_NOT_CONFIGURED")
@@ -213,24 +243,24 @@ class VllmProvider:
                             yield piece
         except httpx.TimeoutException as exc:
             raise ProviderError("MODEL_TIMEOUT") from exc
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, *_SHAPE_ERRORS) as exc:
             raise ProviderError("MODEL_STREAM_INTERRUPTED") from exc
         raise ProviderError("MODEL_STREAM_INTERRUPTED")  # the stream ended without [DONE]
 
 
 class OpenAICompatibleProvider:
-    """Any OpenAI-compatible chat endpoint (e.g. a free tier of a hosted open-model API)."""
+    """Any OpenAI-compatible chat endpoint (OpenAI itself, or another service with the same API)."""
 
-    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         settings = get_settings()
-        if not settings.openai_compatible_url or not settings.openai_compatible_api_key:
+        if credentials is None or not credentials.base_url:
             raise ProviderError("PROVIDER_NOT_CONFIGURED")
         start = time.monotonic()
         instruction = system + "\n\nRespond with a single JSON object matching this JSON schema:\n" + json.dumps(schema)
         try:
             response = httpx.post(
-                f"{settings.openai_compatible_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {settings.openai_compatible_api_key.get_secret_value()}"},
+                f"{credentials.base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {credentials.api_key.get_secret_value()}"},
                 json={
                     "model": model,
                     "max_tokens": max_tokens,
@@ -240,6 +270,7 @@ class OpenAICompatibleProvider:
                     + [{"role": m.role, "content": m.content} for m in messages],
                 },
                 timeout=settings.model_timeout_seconds,
+                follow_redirects=False,
             )
         except httpx.TimeoutException as exc:
             raise ProviderError("MODEL_TIMEOUT") from exc
@@ -247,17 +278,36 @@ class OpenAICompatibleProvider:
             raise ProviderError("MODEL_UNAVAILABLE") from exc
         if response.status_code == 429:
             raise ProviderError("MODEL_RATE_LIMITED")
+        if response.status_code in (401, 403):
+            raise ProviderError("PROVIDER_AUTH_FAILED")
+        if response.status_code == 404 or _names_missing_model(response):
+            raise ProviderError("MODEL_NOT_FOUND")
         if response.status_code != 200:
             raise ProviderError("MODEL_UNAVAILABLE")
-        body = response.json()
-        usage = body.get("usage") or {}
-        choices = body.get("choices") or [{}]
-        return Completion(
-            text=(choices[0].get("message") or {}).get("content") or "",
-            input_tokens=int(usage.get("prompt_tokens") or 0),
-            output_tokens=int(usage.get("completion_tokens") or 0),
-            latency_ms=_elapsed_ms(start),
-        )
+        body = _body(response)
+        try:
+            usage = body.get("usage") or {}
+            choices = body.get("choices") or [{}]
+            return Completion(
+                text=(choices[0].get("message") or {}).get("content") or "",
+                input_tokens=int(usage.get("prompt_tokens") or 0),
+                output_tokens=int(usage.get("completion_tokens") or 0),
+                latency_ms=_elapsed_ms(start),
+            )
+        except _SHAPE_ERRORS as exc:
+            raise ProviderError("MODEL_UNAVAILABLE") from exc
+
+
+def _names_missing_model(response: httpx.Response) -> bool:
+    """OpenAI-style services answer an unknown model with 400/404 and error code `model_not_found`. Only that code
+    is read; the body itself is never passed on."""
+    if response.status_code not in (400, 404):
+        return False
+    try:
+        error = response.json().get("error")
+        return isinstance(error, dict) and error.get("code") == "model_not_found"
+    except (ValueError, AttributeError):
+        return False
 
 
 # Models that accept the server-side refusal fallback.
@@ -267,12 +317,13 @@ _FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-opus-5", "claude-fable-
 class AnthropicProvider:
     """Claude for heavy work, only when the owner has enabled external AI."""
 
-    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         settings = get_settings()
-        if not settings.anthropic_api_key:
+        if credentials is None:
             raise ProviderError("PROVIDER_NOT_CONFIGURED")
         client = anthropic.Anthropic(
-            api_key=settings.anthropic_api_key.get_secret_value(), timeout=settings.model_timeout_seconds, max_retries=1
+            api_key=credentials.api_key.get_secret_value(), base_url=credentials.base_url,
+            timeout=settings.model_timeout_seconds, max_retries=1,
         )
         params = dict(
             model=model,
@@ -291,6 +342,10 @@ class AnthropicProvider:
                 response = client.messages.create(**params)
         except anthropic.RateLimitError as exc:
             raise ProviderError("MODEL_RATE_LIMITED") from exc
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+            raise ProviderError("PROVIDER_AUTH_FAILED") from exc
+        except anthropic.NotFoundError as exc:      # the provider does not know this model (or this key cannot use it)
+            raise ProviderError("MODEL_NOT_FOUND") from exc
         except anthropic.APIStatusError as exc:
             raise ProviderError("MODEL_UNAVAILABLE") from exc
         except anthropic.APIConnectionError as exc:
@@ -308,13 +363,13 @@ class ScriptedProvider:
         self.replies: deque[str] = deque()
         self.calls: list[dict] = []
 
-    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def complete_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         self.calls.append({"model": model, "system": system, "messages": messages, "schema": schema})
         if not self.replies:
             raise ProviderError("MODEL_UNAVAILABLE")
         return Completion(self.replies.popleft(), 10, 10, 1)
 
-    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature):
+    def stream_json(self, *, model, system, messages, schema, max_tokens, temperature, credentials=None):
         """Streams the queued reply in small chunks, so incremental parsing is exercised in tests."""
         text = self.complete_json(model=model, system=system, messages=messages, schema=schema, max_tokens=max_tokens,
                                   temperature=temperature).text

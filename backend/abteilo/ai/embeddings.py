@@ -59,9 +59,15 @@ class OllamaEmbedder:
             raise EmbeddingError("EMBEDDING_INPUT_REJECTED")
         if r.status_code != 200:
             raise EmbeddingError("EMBEDDING_UNAVAILABLE")
-        vectors = r.json().get("embeddings") or []
-        if len(vectors) != len(texts) or not all(vectors) or len({len(v) for v in vectors}) != 1:
-            raise EmbeddingError("EMBEDDING_INVALID_RESPONSE")
+        try:
+            # A 200 that is not the expected object (a proxy page, a cut-off body) is an invalid response, never a crash.
+            vectors = r.json().get("embeddings") or []
+            if len(vectors) != len(texts) or not all(vectors) or len({len(v) for v in vectors}) != 1:
+                raise EmbeddingError("EMBEDDING_INVALID_RESPONSE")
+            if not all(isinstance(x, int | float) for v in vectors for x in v):
+                raise EmbeddingError("EMBEDDING_INVALID_RESPONSE")
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise EmbeddingError("EMBEDDING_INVALID_RESPONSE") from exc
         return vectors
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:

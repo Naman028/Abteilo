@@ -390,6 +390,10 @@ function ReportCard({ report }: { report: ReportRef }) {
   );
 }
 
+const PROVIDER_NAMES: Record<string, string> = {
+  ollama: "Ollama", vllm: "vLLM", anthropic: "Anthropic", openai_compatible: "OpenAI-compatible API",
+};
+
 function Reply({ payload, conversationId, messageId }: { payload: Live; conversationId: string | null; messageId?: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [doc, setDoc] = useState<DocumentContent | null>(null);
@@ -478,7 +482,13 @@ function Reply({ payload, conversationId, messageId }: { payload: Live; conversa
       {payload.model_profile && (
         <div className="meta">
           <span>
-            {payload.model_profile}
+            {payload.answered_by ? (
+              <span title={`${PROVIDER_NAMES[payload.answered_by.provider] ?? payload.answered_by.provider}: ${payload.answered_by.model}`}>
+                {payload.answered_by.profile}
+                {payload.answered_by.external ? " · external provider" : " · on company servers"}
+                {payload.answered_by.fallback && " · fallback model (the usual one was unavailable)"}
+              </span>
+            ) : payload.model_profile}
             {payload.tools_used && payload.tools_used.length > 0 && ` · ${payload.tools_used.join(", ")}`}
             {payload.timing && ` · ${(payload.timing.total_ms / 1000).toFixed(1)} s`}
           </span>

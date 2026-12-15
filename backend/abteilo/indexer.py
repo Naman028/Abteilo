@@ -14,6 +14,7 @@ reduce recall, never widen access (RAG-03, OPS-01).
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -34,14 +35,18 @@ class IndexRun:
     retried: int = 0
 
 
-def index_company(company_id: UUID, embedder: Embedder, limit: int = VERSIONS_PER_RUN) -> IndexRun:
-    """Embed up to ``limit`` pending document versions of one company; failures are retried later."""
+def index_company(company_id: UUID, embedder: Embedder, limit: int = VERSIONS_PER_RUN,
+                  on_progress: Callable[[], None] | None = None) -> IndexRun:
+    """Embed up to ``limit`` pending document versions of one company; failures are retried later. ``on_progress``
+    is called after each version (the worker's heartbeat)."""
     with transaction(company_id) as conn:
         versions = conn.execute(text(
             "SELECT id FROM core.document_versions WHERE index_status = 'pending' ORDER BY created_at LIMIT :n"
         ), {"n": limit}).scalars().all()
     indexed = failed = retried = 0
     for version_id in versions:
+        if on_progress:
+            on_progress()
         with transaction(company_id) as conn:
             chunks = conn.execute(text(
                 "SELECT c.id, c.content, d.title FROM core.document_chunks c JOIN core.documents d ON d.id = c.document_id"
@@ -60,20 +65,35 @@ def index_company(company_id: UUID, embedder: Embedder, limit: int = VERSIONS_PE
             failed += status == "failed"
             retried += status == "pending"
             continue
-        with transaction(company_id) as conn:
-            claimed = conn.execute(text(
+        try:
+            claimed = _write_back(company_id, embedder, version_id, chunks, vectors)
+        except Exception:
+            # A version whose vectors the database refuses must not block the queue: it counts as an attempt.
+            log.exception('{"event":"index_write_failed"}')
+            status = _record_failure(company_id, version_id, "INDEX_WRITE_FAILED")
+            failed += status == "failed"
+            retried += status == "pending"
+            continue
+        if claimed:
+            indexed += 1
+    return IndexRun(indexed, failed, retried)
+
+
+def _write_back(company_id: UUID, embedder: Embedder, version_id: UUID, chunks, vectors) -> bool:
+    """Store the vectors if the version is still pending; False when another worker finished it first."""
+    with transaction(company_id) as conn:
+        claimed = conn.execute(text(
                 "UPDATE core.document_versions SET index_status = 'indexed', indexed_at = now(), index_error_code = NULL,"
                 " embedding_model = :m, embedding_dims = :dims WHERE id = :v AND index_status = 'pending' RETURNING id"
-            ), {"m": embedder.model, "dims": len(vectors[0]) if vectors else None, "v": version_id}).first()
-            if claimed is None:
-                continue  # another worker finished it first; its result stands
-            for chunk, vector in zip(chunks, vectors, strict=True):
-                conn.execute(text(
-                    "UPDATE core.document_chunks SET embedding = CAST(:e AS vector), embedding_model = :m, embedded_at = now()"
-                    " WHERE id = :id"
-                ), {"e": to_pgvector(vector), "m": embedder.model, "id": chunk.id})
-        indexed += 1
-    return IndexRun(indexed, failed, retried)
+        ), {"m": embedder.model, "dims": len(vectors[0]) if vectors else None, "v": version_id}).first()
+        if claimed is None:
+            return False  # another worker finished it first; its result stands
+        for chunk, vector in zip(chunks, vectors, strict=True):
+            conn.execute(text(
+                "UPDATE core.document_chunks SET embedding = CAST(:e AS vector), embedding_model = :m, embedded_at = now()"
+                " WHERE id = :id"
+            ), {"e": to_pgvector(vector), "m": embedder.model, "id": chunk.id})
+    return True
 
 
 def _record_failure(company_id: UUID, version_id: UUID, code: str) -> str | None:
@@ -85,7 +105,7 @@ def _record_failure(company_id: UUID, version_id: UUID, code: str) -> str | None
         ), {"e": code, "max": MAX_ATTEMPTS, "v": version_id}).scalar()
 
 
-def index_all(embedder: Embedder | None = None) -> IndexRun:
+def index_all(embedder: Embedder | None = None, on_progress: Callable[[], None] | None = None) -> IndexRun:
     """Index pending versions for every company; does nothing when embeddings are disabled."""
     embedder = embedder or get_embedder()
     if embedder is None:
@@ -94,7 +114,12 @@ def index_all(embedder: Embedder | None = None) -> IndexRun:
         companies = conn.execute(text("SELECT DISTINCT company_id FROM core.memberships")).scalars().all()
     total = IndexRun()
     for company_id in companies:
-        run = index_company(company_id, embedder)
+        try:
+            run = index_company(company_id, embedder, on_progress=on_progress)
+        except Exception:
+            # One company's failure (its database rows, a lost connection) must not stop the others' indexing.
+            log.exception('{"event":"index_company_failed"}')
+            continue
         total = IndexRun(total.indexed + run.indexed, total.failed + run.failed, total.retried + run.retried)
     return total
 
