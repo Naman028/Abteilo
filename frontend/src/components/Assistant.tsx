@@ -6,7 +6,7 @@ import type { AssistantPayload, AssistantReply, ChatMessage, Claim, Conversation
 
 const CLAIM_MARK: Record<string, [string, string]> = {
   verified: ["✓", "Checked against company data"],
-  cited: ["≈", "Taken from the cited source; wording or cause not machine-checked"],
+  cited: ["~", "Taken from the cited source; wording or cause not machine-checked"],
   outdated: ["⟲", "Only an older document says this; the live record says otherwise"],
   conflicting: ["≠", "Live records disagree; check the sources"],
   unsupported: ["?", "Not supported by the evidence"],
@@ -15,6 +15,10 @@ const CLAIM_MARK: Record<string, [string, string]> = {
 const AUTHORITY: Record<string, string> = {
   record: "live record", aggregate: "live summary", relationship: "relationships", document: "document",
 };
+const SOURCE: Record<string, string> = { attachment: "attached file", project_file: "project file" };
+
+/** What kind of source an evidence item is, in words. */
+export const sourceKind = (e: Evidence) => SOURCE[e.source_type] ?? AUTHORITY[e.kind] ?? e.kind;
 
 const FRESHNESS: Record<string, string> = {
   projection_stale: "relationship data may be out of date",
@@ -67,7 +71,7 @@ const Icon = {
   plus: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>,
 };
 
-type Live = Partial<AssistantPayload> & { stage?: string; conversation_id?: string; message_id?: string };
+export type Live = Partial<AssistantPayload> & { stage?: string; conversation_id?: string; message_id?: string };
 type Turn = { role: "user"; text: string } | { role: "assistant"; payload: Live; messageId?: string };
 
 /** Space below the chat inside the page, so the chat column ends at the bottom of the window. */
@@ -285,7 +289,7 @@ export default function Assistant({ departmentId, examples, context, composerExt
                 : <button className="send" aria-label="Send message" title="Send" disabled={!text.trim()}>{Icon.send}</button>}
             </div>
           </div>
-          <div className="composer-hint">✓ checked against company data · ≈ cited, not proven · ? not supported</div>
+          <div className="composer-hint">✓ checked against company data | ~ cited, not proven | ? not supported</div>
         </form>
       </section>
       {context && <ContextPanel info={context} payload={lastReply?.payload} />}
@@ -307,9 +311,9 @@ function ContextPanel({ info, payload }: { info: ContextInfo; payload?: Live }) 
         <ol className="timeline sources">
           {evidence.map((e) => (
             <li key={e.id} className={e.freshness === "projection_stale" ? "stale" : ""}>
-              <span className="src-head">{Glyph.doc}<strong>{e.title}</strong><span className="sub"> · {AUTHORITY[e.kind] ?? e.kind}</span></span>
-              <span className="sub">[{e.id}]{e.as_of ? ` · as of ${new Date(e.as_of).toLocaleString("de-DE")}` : ""}
-                {e.freshness && FRESHNESS[e.freshness] ? ` · ${FRESHNESS[e.freshness]}` : ""}</span>
+              <span className="src-head">{Glyph.doc}<strong>{e.title}</strong><span className="sub"> | {sourceKind(e)}</span></span>
+              <span className="sub">[{e.id}]{e.as_of ? ` | as of ${new Date(e.as_of).toLocaleString("de-DE")}` : ""}
+                {e.freshness && FRESHNESS[e.freshness] ? ` | ${FRESHNESS[e.freshness]}` : ""}</span>
             </li>
           ))}
         </ol>
@@ -394,7 +398,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   ollama: "Ollama", vllm: "vLLM", anthropic: "Anthropic", openai_compatible: "OpenAI-compatible API",
 };
 
-function Reply({ payload, conversationId, messageId }: { payload: Live; conversationId: string | null; messageId?: string }) {
+export function Reply({ payload, conversationId, messageId }: { payload: Live; conversationId: string | null; messageId?: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [doc, setDoc] = useState<DocumentContent | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
@@ -460,9 +464,9 @@ function Reply({ payload, conversationId, messageId }: { payload: Live; conversa
             {evidence.map((e) => (
               <button type="button" key={e.id} className={`ev-chip${e.freshness === "projection_stale" ? " stale" : ""}`}
                       aria-expanded={openId === e.id} onClick={() => setOpenId(openId === e.id ? null : e.id)}
-                      title={`${AUTHORITY[e.kind] ?? e.kind}${e.as_of ? ` · as of ${new Date(e.as_of).toLocaleString("de-DE")}` : ""}`
-                             + `${e.freshness && FRESHNESS[e.freshness] ? ` · ${FRESHNESS[e.freshness]}` : ""}`}>
-                {e.id} · {e.title} <span className="sub">({AUTHORITY[e.kind] ?? e.kind}{e.as_of ? `, ${new Date(e.as_of).toLocaleDateString("de-DE")}` : ""}
+                      title={`${sourceKind(e)}${e.as_of ? ` | as of ${new Date(e.as_of).toLocaleString("de-DE")}` : ""}`
+                             + `${e.freshness && FRESHNESS[e.freshness] ? ` | ${FRESHNESS[e.freshness]}` : ""}`}>
+                {e.id} | {e.title} <span className="sub">({sourceKind(e)}{e.as_of ? `, ${new Date(e.as_of).toLocaleDateString("de-DE")}` : ""}
                 {e.freshness === "projection_stale" ? ", may be out of date" : ""})</span>
               </button>
             ))}
@@ -485,18 +489,20 @@ function Reply({ payload, conversationId, messageId }: { payload: Live; conversa
             {payload.answered_by ? (
               <span title={`${PROVIDER_NAMES[payload.answered_by.provider] ?? payload.answered_by.provider}: ${payload.answered_by.model}`}>
                 {payload.answered_by.profile}
-                {payload.answered_by.external ? " · external provider" : " · on company servers"}
-                {payload.answered_by.fallback && " · fallback model (the usual one was unavailable)"}
+                {payload.answered_by.external ? " | external provider" : " | on company servers"}
+                {payload.answered_by.fallback && " | fallback model (the usual one was unavailable)"}
               </span>
             ) : payload.model_profile}
-            {payload.tools_used && payload.tools_used.length > 0 && ` · ${payload.tools_used.join(", ")}`}
-            {payload.timing && ` · ${(payload.timing.total_ms / 1000).toFixed(1)} s`}
+            {payload.tools_used && payload.tools_used.length > 0 && ` | ${payload.tools_used.join(", ")}`}
+            {payload.context_files ? ` | ${payload.context_files} file${payload.context_files === 1 ? "" : "s"} in context` : ""}
+            {payload.instructions_applied && " | project instructions applied"}
+            {payload.timing && ` | ${(payload.timing.total_ms / 1000).toFixed(1)} s`}
           </span>
           {exportBase && !payload.report && (
             <span className="downloads" title="A copy of this answer as it was given; not re-checked against current records">
               Export answer:{" "}
               <button type="button" className="link" onClick={async () => setExportError(await download(`${exportBase}?format=pdf`))}>PDF</button>
-              {" · "}
+              {" | "}
               <button type="button" className="link" onClick={async () => setExportError(await download(`${exportBase}?format=docx`))}>Word</button>
             </span>
           )}

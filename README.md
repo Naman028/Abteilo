@@ -18,6 +18,11 @@ models by default.
   only move along the arrows the workflow allows. Task keys (like `B04-7`) are never
   reused. Private projects are visible only to the people added to them. Deleting a project
   or task moves it to the recycle bin: the application can never erase business data.
+- **Assistant chats.** Chats can be pinned, renamed and grouped into your own projects. A
+  project gives its chats instructions, files and the live record of a linked Work Hub
+  project. Attach text, Markdown, CSV, PDF or Word files to a message, or add Knowledge
+  documents you may read. Files and documents are quoted as sources, never treated as proof
+  of a current state. Projects and files are private to you, like chats.
 - **Purchase-review workflows.** The owner sets up who signs a purchase: a finance stage
   for every request, plus optional sign-offs by the department lead or the owner from an
   amount upwards. Workflows are versioned; a request keeps the version it was submitted

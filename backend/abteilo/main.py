@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from abteilo import admin, assistant, graph, health, me, oidc, overview, reports
+from abteilo import admin, assistant, assistant_context, graph, health, me, oidc, overview, reports
 from abteilo.ai.tools import TOOLS
 from abteilo.config import get_settings
 from abteilo.db import transaction
@@ -24,10 +24,11 @@ from abteilo.templates import DEPARTMENT_TEMPLATES, OWNER_TOOLS
 MAX_BODY_BYTES = 2 * 1024 * 1024
 # Document uploads carry a file of up to extract.MAX_ORIGINAL_BYTES plus the multipart form around it.
 MAX_UPLOAD_BODY_BYTES = MAX_ORIGINAL_BYTES + 64 * 1024
-_UPLOAD_PATH = re.compile(r"^/api/(departments/[^/]+/documents|documents/[^/]+/versions)$")
+_UPLOAD_PATH = re.compile(r"^/api/(departments/[^/]+/documents|documents/[^/]+/versions"
+                          r"|assistant/files|assistant/projects/[^/]+/files)$")
 # Every /api route lives on one of these routers; the security tests enumerate them from here.
 API_ROUTERS = (me.router, engineering.router, finance.router, hr.router, it.router, documents.router,
-               assistant.router, reports.router, admin.router, overview.router, graph.router,
+               assistant.router, assistant_context.router, reports.router, admin.router, overview.router, graph.router,
                workflows.router, health.router, oidc.router)
 log = logging.getLogger("abteilo.access")
 

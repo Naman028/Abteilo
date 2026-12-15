@@ -34,6 +34,9 @@ def purge_company(company_id: UUID, actor_user_id: UUID | None = None) -> PurgeR
         if expired:
             audit.record(conn, company_id, actor_user_id, "retention.reports_purged", "company", company_id,
                          {"reports_deleted": expired})
+        # Files read for a message that was never sent.
+        conn.execute(text("DELETE FROM conv.files WHERE project_id IS NULL AND message_id IS NULL"
+                          " AND created_at < now() - interval '1 day'"))
         days = conn.execute(text("SELECT chat_retention_days FROM core.company_settings")).scalar()
         if days is None:
             return PurgeResult(company_id, None, 0, 0, reads, expired)

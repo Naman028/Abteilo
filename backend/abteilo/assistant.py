@@ -18,6 +18,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import anyio
+from dataclasses import dataclass
 from fastapi import APIRouter, Depends, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
@@ -25,7 +26,7 @@ from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from abteilo import reports
+from abteilo import assistant_context, reports
 from abteilo.ai import orchestrator
 from abteilo.ai.providers import ChatMessage
 from abteilo.authz import Principal
@@ -39,9 +40,10 @@ log = logging.getLogger("abteilo.assistant")
 HISTORY_MESSAGES = 6
 
 
-class AskBody(BaseModel):
+class AskBody(assistant_context.Attachments):
     conversation_id: UUID | None = None
     department_id: UUID | None = None  # None = owner workspace
+    project_id: UUID | None = None     # a new chat started in one of your assistant projects
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     mode: Literal["general", "heavy"] = "general"
 
@@ -55,8 +57,16 @@ class ConversationView(BaseModel):
     id: UUID
     department_id: UUID | None
     title: str
+    pinned: bool
+    project_id: UUID | None
     created_at: datetime
     last_message_at: datetime
+
+
+class ConversationPatch(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = None
+    pinned: bool | None = None
+    project_id: UUID | None = None     # null takes the chat out of its project (only when sent)
 
 
 class MessageView(BaseModel):
@@ -65,6 +75,16 @@ class MessageView(BaseModel):
     content: str
     payload: dict
     created_at: datetime
+    files: list[assistant_context.FileView] = []
+
+
+@dataclass
+class Loaded:
+    ws: orchestrator.Workspace
+    history: list[ChatMessage]
+    context: orchestrator.AnswerContext
+    documents: list[assistant_context.DocRef]
+    project_id: UUID | None
 
 
 # The owner workspace is stored with the nil UUID as its department id.
@@ -107,9 +127,10 @@ def _generation_slot(user_id: UUID):
                 del _in_flight[user_id]
 
 
-def _load(p: Principal, body: AskBody) -> tuple[orchestrator.Workspace, list[ChatMessage]]:
-    """Authorisation, the per-person model budget and history, before any model work starts (errors surface as
-    normal HTTP errors). Recorded model calls count, including cancelled ones, so stopping a stream frees nothing."""
+def _load(p: Principal, body: AskBody) -> Loaded:
+    """Authorisation, the per-person model budget, history and the chat's own context (project, files, Knowledge
+    documents), before any model work starts (errors surface as normal HTTP errors). Recorded model calls count,
+    including cancelled ones, so stopping a stream frees nothing."""
     settings = get_settings()
     with tx(p) as conn:
         recent = conn.execute(
@@ -121,38 +142,49 @@ def _load(p: Principal, body: AskBody) -> tuple[orchestrator.Workspace, list[Cha
             raise AssistantRateLimited()
         ws = _workspace(conn, p, body.department_id)
         history: list[ChatMessage] = []
+        project_id = body.project_id
         if body.conversation_id is not None:
             conv = conn.execute(
-                text("SELECT department_id FROM conv.conversations WHERE id = :id"), {"id": body.conversation_id}
+                text("SELECT department_id, project_id FROM conv.conversations WHERE id = :id"), {"id": body.conversation_id}
             ).first()
             if conv is None or conv.department_id != (body.department_id or OWNER_WORKSPACE):
                 raise NotFound()
+            project_id = conv.project_id
+        elif project_id is not None and not conn.execute(
+                text("SELECT 1 FROM conv.projects WHERE id = :id"), {"id": project_id}).first():
+            raise NotFound()
+        if body.conversation_id is not None:
             rows = conn.execute(
                 text("SELECT role, content FROM conv.messages WHERE conversation_id = :id"
                      " ORDER BY created_at DESC LIMIT :n"),
                 {"id": body.conversation_id, "n": HISTORY_MESSAGES},
             ).all()
             history = [ChatMessage(r.role, r.content[:2000]) for r in reversed(rows)]
-    return ws, history
+        context, refs = assistant_context.build(conn, p, body.message, body.conversation_id, project_id, body)
+    return Loaded(ws, history, context, refs, project_id)
 
 
-def _persist(p: Principal, body: AskBody, result: orchestrator.AssistantResult) -> AssistantReply:
+def _persist(p: Principal, body: AskBody, loaded: Loaded, result: orchestrator.AssistantResult) -> AssistantReply:
     """Store the completed, verified reply. Evidence is stored as references only (INT-06): a stored chat never
     keeps a copy of source content that could outlive a revocation; sources re-open through permission checks."""
     with tx(p) as conn:
         conversation_id = body.conversation_id or uuid4()
         if body.conversation_id is None:
             conn.execute(
-                text("INSERT INTO conv.conversations (id, company_id, user_id, department_id, title)"
-                     " VALUES (:id, core.current_company_id(), :u, :d, :t)"),
+                text("INSERT INTO conv.conversations (id, company_id, user_id, department_id, title, project_id)"
+                     " VALUES (:id, core.current_company_id(), :u, :d, :t, :p)"),
                 {"id": conversation_id, "u": p.user_id, "d": body.department_id or OWNER_WORKSPACE,
-                 "t": body.message[:80]},
+                 "t": body.message[:80], "p": loaded.project_id},
             )
+        user_message_id = uuid4()
         conn.execute(
-            text("INSERT INTO conv.messages (id, company_id, conversation_id, user_id, role, content)"
-                 " VALUES (:id, core.current_company_id(), :c, :u, 'user', :content)"),
-            {"id": uuid4(), "c": conversation_id, "u": p.user_id, "content": body.message},
+            text("INSERT INTO conv.messages (id, company_id, conversation_id, user_id, role, content, payload)"
+                 " VALUES (:id, core.current_company_id(), :c, :u, 'user', :content, CAST(:payload AS jsonb))"),
+            {"id": user_message_id, "c": conversation_id, "u": p.user_id, "content": body.message,
+             "payload": json.dumps({"documents": [d.model_dump(mode="json") for d in loaded.documents]}
+                                   if loaded.documents else {})},
         )
+        assistant_context.claim_uploads(conn, body.file_ids, user_message_id)
         message_id = uuid4()
         # Only checked content is fed back to the model as conversation history.
         lead = result.summary if result.summary_status != "unsupported" else "(unverified summary omitted)"
@@ -174,15 +206,16 @@ def _persist(p: Principal, body: AskBody, result: orchestrator.AssistantResult) 
 def api_ask(body: AskBody, p: Principal = Depends(current_principal)):
     """Ask the assistant in a workspace. Answers cite evidence the asker may read; each claim is marked verified,
     cited or unsupported. A request for a PDF or Word report returns a report."""
-    ws, history = _load(p, body)
+    loaded = _load(p, body)
     fmt = reports.requested_format(body.message)
     with _generation_slot(p.user_id):
         if fmt:
-            result = next(r for kind, r in reports.generate(p, ws, body.message, fmt, body.mode, body.conversation_id)
-                          if kind == "result")
+            result = next(r for kind, r in reports.generate(p, loaded.ws, body.message, fmt, body.mode,
+                                                            body.conversation_id) if kind == "result")
         else:
-            result = orchestrator.run(p, ws, body.message, history, body.mode, body.conversation_id)
-    return _persist(p, body, result)
+            result = orchestrator.run(p, loaded.ws, body.message, loaded.history, body.mode, body.conversation_id,
+                                      loaded.context)
+    return _persist(p, body, loaded, result)
 
 
 class _ClosingStreamingResponse(StreamingResponse):
@@ -208,12 +241,13 @@ async def api_ask_stream(body: AskBody, request: Request, p: Principal = Depends
     stage, evidence, summary, claim (each only after verification), then final (the stored reply) or error.
     Authorisation errors are normal HTTP errors, raised before the stream starts. If the client goes away,
     the generator is closed, which stops model generation; nothing is stored for an unfinished reply."""
-    ws, history = await run_in_threadpool(_load, p, body)
+    loaded = await run_in_threadpool(_load, p, body)
     cancel = threading.Event()
     fmt = reports.requested_format(body.message)
     # A report request (deterministic detection) generates a report; anything else is answered as a question.
-    events = (reports.generate(p, ws, body.message, fmt, body.mode, body.conversation_id, cancel) if fmt
-              else orchestrator.run_stream(p, ws, body.message, history, body.mode, body.conversation_id, cancel))
+    events = (reports.generate(p, loaded.ws, body.message, fmt, body.mode, body.conversation_id, cancel) if fmt
+              else orchestrator.run_stream(p, loaded.ws, body.message, loaded.history, body.mode, body.conversation_id,
+                                           cancel, loaded.context))
     request_id = request.state.request_id
 
     def close_events() -> None:
@@ -256,7 +290,7 @@ async def api_ask_stream(body: AskBody, request: Request, p: Principal = Depends
                     return
                 elapsed = int((time.monotonic() - started) * 1000)
                 if kind == "result":
-                    reply = await run_in_threadpool(_persist, p, body, payload)
+                    reply = await run_in_threadpool(_persist, p, body, loaded, payload)
                     timing = {"first_visible_ms": first_visible, "total_ms": elapsed}
                     log.info('{"event":"assistant_stream","request_id":"%s","first_visible_ms":%s,"total_ms":%d}',
                              request_id, first_visible if first_visible is not None else "null", elapsed)
@@ -284,9 +318,9 @@ def api_conversations(department_id: UUID | None = None, p: Principal = Depends(
     """Your conversations, most recent first, optionally for one department."""
     with tx(p) as conn:
         rows = conn.execute(
-            text("SELECT id, NULLIF(department_id, :owner) AS department_id, title, created_at, last_message_at"
-                 " FROM conv.conversations WHERE (CAST(:d AS uuid) IS NULL OR department_id = :d)"
-                 " ORDER BY last_message_at DESC LIMIT 100"),
+            text("SELECT id, NULLIF(department_id, :owner) AS department_id, title, pinned, project_id, created_at,"
+                 " last_message_at FROM conv.conversations WHERE (CAST(:d AS uuid) IS NULL OR department_id = :d)"
+                 " ORDER BY last_message_at DESC LIMIT 300"),
             {"d": department_id, "owner": OWNER_WORKSPACE},
         ).mappings()
         return [ConversationView(**r) for r in rows]
@@ -303,7 +337,28 @@ def api_messages(conversation_id: UUID, p: Principal = Depends(current_principal
         ).mappings().all()
         if not rows and not conn.execute(text("SELECT 1 FROM conv.conversations WHERE id = :c"), {"c": conversation_id}).first():
             raise NotFound()
-        return [MessageView(**{**r, "payload": _strip_payload(r["payload"])}) for r in rows]
+        files = assistant_context.files_of_messages(conn, [r["id"] for r in rows if r["role"] == "user"])
+        return [MessageView(**{**r, "payload": _strip_payload(r["payload"])}, files=files.get(r["id"], [])) for r in rows]
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationView)
+def api_update_conversation(conversation_id: UUID, body: ConversationPatch, p: Principal = Depends(current_principal)):
+    """Rename or pin one of your chats, or move it into or out of one of your assistant projects."""
+    sent = body.model_fields_set
+    with tx(p) as conn:
+        if "project_id" in sent and body.project_id is not None and not conn.execute(
+                text("SELECT 1 FROM conv.projects WHERE id = :id"), {"id": body.project_id}).first():
+            raise NotFound()
+        row = conn.execute(
+            text("UPDATE conv.conversations SET title = coalesce(:t, title), pinned = coalesce(:pin, pinned),"
+                 " project_id = CASE WHEN :move THEN CAST(:pr AS uuid) ELSE project_id END WHERE id = :id"
+                 " RETURNING id, NULLIF(department_id, :owner) AS department_id, title, pinned, project_id, created_at,"
+                 " last_message_at"),
+            {"id": conversation_id, "t": body.title, "pin": body.pinned, "move": "project_id" in sent,
+             "pr": body.project_id, "owner": OWNER_WORKSPACE}).mappings().first()
+        if row is None:
+            raise NotFound()
+        return ConversationView(**row)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)

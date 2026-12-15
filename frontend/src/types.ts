@@ -313,6 +313,9 @@ export interface AssistantPayload {
   degradations?: { source: string; code: string }[];
   follow_up: string | null;
   model_profile: string;
+  /** Files, project files and Knowledge documents given to this answer; whether project instructions shaped it. */
+  context_files?: number;
+  instructions_applied?: boolean;
   /** The model that actually wrote the answer; absent when no model wrote it, and on replies stored before. */
   answered_by?: { profile: string; provider: string; model: string; external: boolean; fallback: boolean } | null;
   tools_used: string[];
@@ -329,15 +332,51 @@ export interface Conversation {
   id: string;
   department_id: string | null;
   title: string;
+  pinned: boolean;
+  project_id: string | null;
   last_message_at: string;
+}
+
+/** A file the assistant read: attached to a message or added to an assistant project. Only its text is kept. */
+export interface AiFile {
+  id: string;
+  name: string;
+  kind: "text" | "markdown" | "csv" | "pdf" | "docx";
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface HubLink { id: string; code: string; name: string }
+
+/** An assistant project: the person's own group of chats with instructions, files and a linked Work Hub project. */
+export interface AiProject {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  hub_project_id: string | null;
+  hub_project: HubLink | null;
+  chat_count: number;
+  files: AiFile[];
+}
+
+export interface KnowledgeDoc {
+  id: string;
+  title: string;
+  department_id: string;
+  department_name: string;
+  classification: string;
+  current_version: number;
+  updated_at: string;
 }
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  payload: Partial<AssistantPayload>;
+  payload: Partial<AssistantPayload> & { documents?: { id: string; title: string }[] };
   created_at: string;
+  files: AiFile[];
 }
 
 export type GraphKind = "department" | "project" | "task" | "person" | "purchase_request" | "leave_request" | "access_request" | "document";

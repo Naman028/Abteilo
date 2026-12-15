@@ -185,6 +185,10 @@ def api_export(p: Principal = Depends(current_principal)):
                                       " WHERE requested_by = :u"),
             "conversations": rows("SELECT c.title, m.role, m.content, m.created_at FROM conv.conversations c"
                                   " JOIN conv.messages m ON m.conversation_id = c.id WHERE c.user_id = :u ORDER BY m.created_at"),
+            "assistant_projects": rows("SELECT name, description, instructions, created_at FROM conv.projects"
+                                       " WHERE user_id = :u ORDER BY created_at"),
+            "assistant_files": rows("SELECT name, kind, size_bytes, content, created_at FROM conv.files"
+                                    " WHERE user_id = :u ORDER BY created_at"),
             "ai_usage": rows("SELECT created_at, profile_code, stage, status, input_tokens, output_tokens FROM core.ai_runs"
                              " WHERE user_id = :u ORDER BY created_at"),
             "audit_events_as_actor": rows("SELECT occurred_at, action, resource_type FROM core.audit_events"
