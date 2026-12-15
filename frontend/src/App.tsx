@@ -18,6 +18,7 @@ import { DepartmentsPage, NotificationsPage, ReportsPage } from "./pages/Hub";
 import { IntegrationsPage, MemoryPage, StudioPage } from "./pages/Planned";
 import Messages from "./pages/Messages";
 import WorkflowsPage from "./pages/Workflows";
+import WorkflowEditor from "./pages/workflows/Editor";
 
 /** Old /work/<kind>:<id> links (bookmarks, history) now live under Approvals. */
 function LegacyWorkLink() {
@@ -112,7 +113,8 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
               <Route path="/requests" element={<MyRequests />} />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/reports" element={<ReportsPage />} />
-              <Route path="/workflows" element={<WorkflowsPage />} />
+              <Route path="/workflows" element={<WorkflowEditor />} />
+              <Route path="/workflows/rules" element={<WorkflowsPage />} />
               <Route path="/messages" element={<Messages />} />
               <Route path="/memory" element={<MemoryPage />} />
               <Route path="/studio" element={<StudioPage />} />

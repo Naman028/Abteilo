@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from abteilo import accounts, admin, assistant, assistant_context, graph, health, me, messages, oidc, overview, reports
+from abteilo import accounts, admin, automations, assistant, assistant_context, graph, health, me, messages, oidc, overview, reports
 from abteilo.ai.tools import TOOLS
 from abteilo.config import get_settings
 from abteilo.db import transaction
@@ -30,7 +30,8 @@ _UPLOAD_PATH = re.compile(r"^/api/(departments/[^/]+/documents|documents/[^/]+/v
 # Every /api route lives on one of these routers; the security tests enumerate them from here.
 API_ROUTERS = (me.router, engineering.router, finance.router, hr.router, it.router, documents.router,
                assistant.router, assistant_context.router, reports.router, admin.router, overview.router, graph.router,
-               workflows.router, health.router, oidc.router, accounts.router, messages.router)
+               workflows.router, health.router, oidc.router, accounts.router, messages.router,
+               automations.router)
 log = logging.getLogger("abteilo.access")
 
 _SECURITY_HEADERS = {
@@ -43,6 +44,10 @@ _SECURITY_HEADERS = {
                                " style-src 'self' 'unsafe-inline';"
                                " frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
+
+# The workflow editor runs people's Code nodes in this worker: it may evaluate code, and may reach nothing (no
+# fetch, no imports), so the code works only on the items it is given.
+WORKER_CSP = "default-src 'none'; script-src 'self' 'unsafe-eval'"
 
 
 def _body_limit(path: str) -> int:
@@ -171,6 +176,8 @@ def create_app() -> FastAPI:
                 return JSONResponse({"error": {"code": "NOT_FOUND", "message": "Not found."}}, status_code=404)
             candidate = (dist / path).resolve()
             if path and candidate.is_file() and candidate.is_relative_to(dist):
+                if path == "workflow-worker.js":
+                    return FileResponse(candidate, headers={"Content-Security-Policy": WORKER_CSP})
                 return FileResponse(candidate)
             return FileResponse(dist / "index.html")
 

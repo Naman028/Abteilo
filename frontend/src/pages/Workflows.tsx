@@ -38,7 +38,8 @@ export default function WorkflowsPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Workflows</h1><p className="sub">Who signs which purchase, configured for your company and versioned.</p></div>
+        <div><h1>Purchase sign-off</h1><p className="sub">Who signs which purchase, configured for your company and versioned. The server enforces it on every request.</p></div>
+        <Link className="btn" to="/workflows">Workflow editor</Link>
       </header>
       <Tabs id="wf" tabs={tabs} active={tab} onChange={setTab} />
       <TabPanel id="wf" active={tab}>
